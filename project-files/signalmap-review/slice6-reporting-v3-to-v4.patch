@@ -1,0 +1,1244 @@
+diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
+index 3f18661..45541ef 100644
+--- a/.github/workflows/ci.yml
++++ b/.github/workflows/ci.yml
+@@ -15,6 +15,9 @@ jobs:
+           python-version: "3.12"
+       - run: python -m pip install -r requirements.txt -r requirements-dev.txt
+       - run: python -m pytest -q
++        env:
++          # Tests use fake models; never call a local Qwen server in CI.
++          SIGNALMAP_LLM: "off"
+       - run: python -m ruff check .
+ 
+   web-checks:
+diff --git a/README.md b/README.md
+index ae4e596..97b8080 100644
+--- a/README.md
++++ b/README.md
+@@ -97,7 +97,7 @@ Every member commits to `main` at least once per week. Journals due 23:59 Thursd
+ 
+ SignalMap uses the stack selected in [ADR-0001](docs/decisions/ADR-0001-core-stack.md): a Next.js web application and FastAPI backend, with the evidence pipeline kept in testable Python modules.
+ 
+-Use Python 3.12 and Node.js 22.6 or later. First-time setup on macOS/Linux:
++Use Python 3.12 and Node.js 22.6 or later. Windows users with a local GPU can follow the step-by-step [SETUP.md](SETUP.md). First-time setup on macOS/Linux:
+ 
+ ```bash
+ python3 -m venv .venv
+@@ -127,6 +127,17 @@ If port 8010 is already occupied, use `SIGNALMAP_API_PORT=8011 npm run dev` on m
+ 
+ Live mode is the default. On first startup, an empty SQLite store automatically collects public records in the background. The investigation queue shows progress and updates as records arrive. Use **Run live collection** on the queue to retry or refresh all configured companies, or on a company investigation to refresh that company. Collection can take several minutes; unavailable sources are reported and successful records are kept. Set `SIGNALMAP_AUTO_COLLECT=false` to disable automatic first-run collection. For an immediate walkthrough without network collection, enable the explicitly labelled snapshot below.
+ 
++### Local language model (Ollama + Qwen)
++
++Each record's plain-English description and the outlook analysis are written by Qwen running on your own GPU through [Ollama](https://ollama.com/download). No hosted AI service or API key is used. Install Ollama, then:
++
++```powershell
++ollama pull qwen2.5:14b-instruct-q6_K   # 12 GB download, about 13-14 GB VRAM while running
++.\.venv\Scripts\python.exe -m scripts.check_llm
++```
++
++SignalMap uses `http://localhost:11434/v1` and that model by default; set `SIGNALMAP_LLM_MODEL` for another size (`qwen2.5:14b` for about 10 GB of VRAM, `qwen2.5:7b` for an 8 GB GPU) or `SIGNALMAP_LLM=off` for fixed-rule text only. If Ollama is not running, reports fall back to fixed-rule text automatically. The full walkthrough, settings and troubleshooting are in [SETUP.md](SETUP.md).
++
+ To run them separately:
+ 
+ ```bash
+diff --git a/SETUP.md b/SETUP.md
+new file mode 100644
+index 0000000..16086ff
+--- /dev/null
++++ b/SETUP.md
+@@ -0,0 +1,130 @@
++# SignalMap setup guide (Windows, with local Qwen)
++
++This guide takes a fresh Windows laptop to a running SignalMap with the local language model. Every step runs in **PowerShell** from the repository folder unless it says otherwise. macOS and Linux users can follow the same steps with the commands in [README.md](README.md#run-locally).
++
++What you end up with:
++
++| Part | Address | What it does |
++|---|---|---|
++| Web app (Next.js) | http://127.0.0.1:3000 | Search any company, see its outlook, evidence and report |
++| API (FastAPI) | http://127.0.0.1:8010 | Collects public records, scores them, builds reports |
++| Ollama + Qwen | http://localhost:11434 | Writes a description of each record and the outlook analysis, on your own GPU |
++
++Nothing is sent to a hosted AI service and no API key is needed. If Ollama is not running, SignalMap still works and uses fixed-rule text instead.
++
++## 1. Install the tools
++
++1. **Python 3.12**: https://www.python.org/downloads/ (tick "Add python.exe to PATH" in the installer).
++2. **Node.js 22.6 or later**: https://nodejs.org/
++3. **Git**: https://git-scm.com/download/win
++4. **NVIDIA driver**: keep it up to date through the NVIDIA App or https://www.nvidia.com/drivers so Ollama can use the GPU.
++5. **Ollama**: https://ollama.com/download (Windows installer). It starts in the background and shows a llama icon in the system tray.
++
++Check them in a new PowerShell window:
++
++```powershell
++python --version      # 3.12.x
++node --version        # v22.6 or later
++ollama --version
++nvidia-smi --query-gpu=name,memory.total --format=csv
++```
++
++## 2. Download the Qwen model
++
++The default model is `qwen2.5:14b-instruct-q6_K`: Qwen 2.5, 14 billion parameters, stored at 6-bit. It is a 12 GB download and uses about 13 to 14 GB of GPU memory (VRAM) while it runs, which fits a 16 GB laptop GPU such as the RTX 4090 Laptop with 2 to 3 GB spare.
++
++```powershell
++ollama pull qwen2.5:14b-instruct-q6_K
++ollama run qwen2.5:14b-instruct-q6_K "Say hello in five words."
++ollama ps
++```
++
++`ollama ps` should show the model with **PROCESSOR 100% GPU**. If it shows a CPU share, the model does not fit in VRAM; pick a smaller model from the table below.
++
++| GPU memory | Model to use | VRAM while running |
++|---|---|---|
++| 16 GB (default) | `qwen2.5:14b-instruct-q6_K` | about 13 to 14 GB |
++| 16 GB, more headroom | `qwen2.5:14b` (4-bit) | about 10 to 11 GB |
++| 8 GB | `qwen2.5:7b` | about 5 to 6 GB |
++
++To use a model other than the default, pull it, then set it before starting SignalMap (step 5): `$env:SIGNALMAP_LLM_MODEL = "qwen2.5:14b"`.
++
++## 3. Get the code and install dependencies
++
++```powershell
++cd C:\Users\<you>\signalMap
++git clone https://github.com/mosey11/signalmap.git
++cd signalmap
++python -m venv .venv
++.\.venv\Scripts\python.exe -m pip install -r requirements.txt -r requirements-dev.txt
++npm.cmd ci
++```
++
++## 4. Check SignalMap can reach Qwen
++
++```powershell
++.\.venv\Scripts\python.exe -m scripts.check_llm
++```
++
++A working setup prints `OK in ...s:` and a one-sentence answer. The first call can take 10 to 30 seconds while Ollama loads the model into VRAM; later calls are faster. If it prints `FAILED`, see Troubleshooting.
++
++## 5. Start SignalMap
++
++```powershell
++npm.cmd run dev
++```
++
++Open http://127.0.0.1:3000. Ctrl+C stops both the web app and the API. Ollama keeps running in the background; it unloads the model from VRAM after about 5 idle minutes.
++
++- **Live mode** (default): an empty database collects public records in the background on first start.
++- **Snapshot mode**, for an instant offline demo: `$env:SIGNALMAP_SNAPSHOT_MODE = "true"` then `npm.cmd run dev`. Set it back to `"false"` for live mode.
++
++## 6. Use it
++
++1. On the home page, type any company name (and optionally its website) into **Analyse company**. SignalMap adds it and starts collecting its public records.
++2. The company page shows the outlook (possible upcoming project, likelihood, activity trend), the analysis with numbered citations, and every collected record.
++3. Each record has a one-sentence description. When Qwen wrote it, the page says "Written by a local language model" and shows the record's own text and a link to the original underneath.
++4. **Open outlook report** gives the same content as a web page (HTML) or Markdown file.
++
++The first report for a company calls Qwen several times (up to 40 records described, 6 per call, plus the analysis), so it can take a minute or two. Opening it again is instant because answers are cached while the API runs.
++
++## Settings
++
++All are optional. Set them in the same PowerShell window before `npm.cmd run dev`, for example `$env:SIGNALMAP_LLM = "off"`.
++
++| Variable | Default | Purpose |
++|---|---|---|
++| `SIGNALMAP_LLM` | on | `off` always uses fixed-rule text and never calls the model |
++| `SIGNALMAP_LLM_MODEL` | `qwen2.5:14b-instruct-q6_K` | Ollama model name |
++| `SIGNALMAP_LLM_BASE_URL` | `http://localhost:11434/v1` | `http://localhost:8080/v1` for llama.cpp, `http://localhost:1234/v1` for LM Studio |
++| `SIGNALMAP_LLM_API_KEY` | none | Only for servers that require one; Ollama does not |
++| `SIGNALMAP_LLM_TIMEOUT` | `120` | Seconds to wait for one model answer |
++| `SIGNALMAP_LLM_MAX_CALLS` | `500` | Cap on model calls per API run |
++| `SIGNALMAP_SNAPSHOT_MODE` | `false` | `true` serves the cached General Motors snapshot |
++| `SIGNALMAP_API_PORT` | `8010` | Change if port 8010 is taken |
++| `SIGNALMAP_AUTO_COLLECT` | `true` | `false` stops automatic first-run collection |
++
++## Troubleshooting
++
++| Symptom | Fix |
++|---|---|
++| `check_llm` says connection refused | Ollama is not running. Start "Ollama" from the Start menu, or run `ollama serve`. |
++| `check_llm` says `HTTP Error 404` | The model is not downloaded, or the name is misspelled. Run `ollama list`, then `ollama pull <name>`. |
++| `ollama ps` shows a CPU share, or answers are very slow | The model is too big for free VRAM. Close other GPU apps (games, video editors) or switch to `qwen2.5:14b`. |
++| Pages say "Written from fixed rules" | The API could not reach Ollama when the report was built. After fixing Ollama, wait a minute (SignalMap retries after 60 seconds) and reload. |
++| `Python environment missing` from `npm.cmd run dev` | Step 3 was skipped: create `.venv` and install requirements. |
++| Port 8010 already in use | `$env:SIGNALMAP_API_PORT = "8011"` then `npm.cmd run dev`. |
++| A company shows 0 records | Live collection is still running or a source was unreachable. Use **Run live collection** on the company page and check the progress panel. |
++
++## Checks before committing
++
++```powershell
++.\.venv\Scripts\python.exe -m pytest -q
++.\.venv\Scripts\python.exe -m ruff check .
++npm.cmd run typecheck
++npm.cmd run lint:web
++npm.cmd --workspace apps/web test
++npm.cmd run build
++```
++
++Tests use a fake model and never call Ollama or any public API, so they pass with or without Qwen installed.
+diff --git a/apps/api/main.py b/apps/api/main.py
+index 2499529..ba4daf9 100644
+--- a/apps/api/main.py
++++ b/apps/api/main.py
+@@ -4,12 +4,14 @@ from __future__ import annotations
+ 
+ import asyncio
+ import os
++import threading
+ from contextlib import asynccontextmanager
+ from datetime import datetime, timedelta, timezone
+ from pathlib import Path
+ from typing import Annotated
+ 
+ from fastapi import FastAPI, HTTPException, Query
++from fastapi.concurrency import run_in_threadpool
+ from fastapi.responses import HTMLResponse, PlainTextResponse
+ 
+ from apps.api.collection_jobs import CollectionJobs
+@@ -32,12 +34,13 @@ from packages.collectors.signalmap_collectors.noise import event_noise_decision
+ from packages.collectors.signalmap_collectors.store import EvidenceStore
+ from packages.collectors.signalmap_collectors.timeline import build_timeline
+ from packages.reporting.reporting import (
++    EvidenceDescriber,
+     NarrativeWriter,
+     build_report,
+     records_investigation,
+     to_html,
+     to_markdown,
+-    writer_from_env,
++    writers_from_env,
+ )
+ 
+ ROOT = Path(__file__).parents[2]
+@@ -51,6 +54,7 @@ def create_app(
+     demo_mode: bool | None = None,
+     auto_collect: bool | None = None,
+     narrative_writer: NarrativeWriter | None = None,
++    evidence_describer: EvidenceDescriber | None = None,
+ ) -> FastAPI:
+     database = Path(database_path or os.environ.get("SIGNALMAP_DB", "signalmap.sqlite"))
+     catalog_file = Path(catalog_path or ROOT / "config" / "sources" / "catalog.json")
+@@ -68,7 +72,17 @@ def create_app(
+         Path(os.environ.get("SIGNALMAP_COMPANIES_FILE") or database.with_name(f"{database.stem}-companies.json")),
+         database.with_name(f"{database.stem}-graph.json"),
+     )
+-    narrative_writer = narrative_writer or writer_from_env()
++    if narrative_writer is None or evidence_describer is None:
++        env_writer, env_describer = writers_from_env()
++        narrative_writer = narrative_writer or env_writer
++        evidence_describer = evidence_describer or env_describer
++    # One local GPU: reports that call the model run one at a time, off the event loop.
++    report_lock = threading.Lock()
++
++    def locked_report(data: dict, strength: dict | None) -> dict:
++        with report_lock:
++            return build_report(data, writer=narrative_writer, describer=evidence_describer, signal_strength=strength)
++
+     jobs = CollectionJobs(database, registry.merged_path)
+     auto_enabled = auto_collect if auto_collect is not None else os.environ.get("SIGNALMAP_AUTO_COLLECT", "true").lower() not in {"0", "false", "no"}
+ 
+@@ -216,7 +230,7 @@ def create_app(
+                  if item["entityRef"].split(":")[-1] == company_id),
+                 None,
+             )
+-        result = build_report(data, writer=narrative_writer, signal_strength=strength)
++        result = await run_in_threadpool(locked_report, data, strength)
+         filename = f"signalmap-{company_id}-report"
+         if format == "html":
+             return HTMLResponse(to_html(result), headers={"Content-Disposition": f'inline; filename="{filename}.html"'})
+diff --git a/apps/api/tests/test_report_api.py b/apps/api/tests/test_report_api.py
+index 35b0b1b..db939d9 100644
+--- a/apps/api/tests/test_report_api.py
++++ b/apps/api/tests/test_report_api.py
+@@ -4,7 +4,11 @@ import httpx
+ import pytest
+ 
+ from apps.api.main import create_app
+-from packages.reporting.reporting import DISCLAIMER, LlmNarrativeWriter
++from packages.reporting.reporting import (
++    DISCLAIMER,
++    LlmEvidenceDescriber,
++    LlmNarrativeWriter,
++)
+ 
+ 
+ @pytest.fixture(autouse=True)
+@@ -77,6 +81,24 @@ def test_report_uses_the_configured_narrative_writer(tmp_path) -> None:
+     assert payload["narrative"] == "Three public records mention General Motors [1][2][3]."
+ 
+ 
++def test_report_uses_the_configured_evidence_describer(tmp_path) -> None:
++    def fake_qwen(prompt: str) -> str:
++        numbers = [line.strip("[]") for line in prompt.splitlines() if line.startswith("[") and line.endswith("]")]
++        return "\n".join(f"[{number}] Model description of record {number}." for number in numbers)
++
++    describer = LlmEvidenceDescriber(fake_qwen)
++    app = create_app(database_path=tmp_path / "report.sqlite", demo_mode=True, evidence_describer=describer)
++
++    payload = get(app, "/companies/general-motors/report").json()
++
++    assert payload["descriptionMode"] == "language model"
++    first = payload["evidence"][0]
++    assert first["description"] == "Model description of record 1."
++    assert first["descriptionSource"] == "language model"
++    assert first["about"]
++    assert payload["narrativeMode"] == "rules"
++
++
+ def test_live_report_lists_every_record_including_excluded_ones(tmp_path, monkeypatch) -> None:
+     from packages.collectors.signalmap_collectors.automotive_demo import (
+         demo_public_events,
+diff --git a/apps/web/app/globals.css b/apps/web/app/globals.css
+index 194fae6..c6af1d6 100644
+--- a/apps/web/app/globals.css
++++ b/apps/web/app/globals.css
+@@ -325,6 +325,7 @@ pre { max-height: 320px; overflow: auto; padding: 18px; color: #d8ddd9; backgrou
+ .evidence-table th { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); white-space: nowrap; }
+ .evidence-table td:nth-child(2), .evidence-table td:nth-child(3) { white-space: nowrap; }
+ .evidence-table td small { color: var(--muted); }
++.evidence-table small.record-text { display: block; margin-top: 4px; }
+ .evidence-table tr.key-record td:first-child { box-shadow: inset 3px 0 0 var(--blue); font-weight: 700; }
+ .evidence-table tr:target { background: var(--blue-soft); }
+ .evidence-table a { color: var(--blue); font-weight: 700; white-space: nowrap; }
+diff --git a/apps/web/components/OutlookPanel.tsx b/apps/web/components/OutlookPanel.tsx
+index 3d08847..fe65de4 100644
+--- a/apps/web/components/OutlookPanel.tsx
++++ b/apps/web/components/OutlookPanel.tsx
+@@ -17,7 +17,7 @@ export function OutlookPanel({ report }: { report: Report }) {
+         <p className="outlook-caveat">{outlook.caveat}</p>
+       </div>
+       <div className="outlook-narrative">
+-        <span className="classification inferred">{report.narrativeMode === "llm" ? "Written by a language model from the cited records" : "Written from fixed rules and the cited records"}</span>
++        <span className="classification inferred">{report.narrativeMode === "llm" ? "Written by a local language model (Qwen) from the cited records" : "Written from fixed rules and the cited records"}</span>
+         {report.narrativeParagraphs.map((paragraph) => (
+           <p key={paragraph}>{citationParts(paragraph).map((part, index) => typeof part === "number"
+             ? <a key={index} href={`#record-${part}`} className="citation">[{part}]</a>
+diff --git a/apps/web/components/OutlookView.tsx b/apps/web/components/OutlookView.tsx
+index e714140..98962c7 100644
+--- a/apps/web/components/OutlookView.tsx
++++ b/apps/web/components/OutlookView.tsx
+@@ -34,11 +34,14 @@ export function EvidenceTable({ report }: { report: Report }) {
+       <h2 id="all-evidence">All collected records ({report.evidence.length})</h2>
+       {report.evidence.length === 0 ? <p className="lede">No public records have been collected for this company yet. Run a live collection to check the public sources.</p> :
+         <div className="table-scroll"><table className="evidence-table">
+-          <thead><tr><th>#</th><th>Published</th><th>First seen</th><th>Source</th><th>What it is about</th><th>Status</th><th>Record</th></tr></thead>
++          <thead><tr><th>#</th><th>Published</th><th>First seen</th><th>Source</th><th>Description</th><th>Status</th><th>Record</th></tr></thead>
+           <tbody>{report.evidence.map((item) => (
+             <tr key={item.obsId} id={`record-${item.number}`} className={item.keyRecord ? "key-record" : undefined}>
+               <td>{item.number}</td><td>{when(item.publishedAt)}</td><td>{when(item.firstSeenAt)}</td>
+-              <td>{item.sourceLabel}</td><td>{item.about}{item.timing && <small> · {item.timing}</small>}</td>
++              <td>{item.sourceLabel}</td><td>
++                {item.description || item.about}{item.timing && <small> · {item.timing}</small>}
++                {item.descriptionSource === "language model" && <small className="record-text">Written by a local language model. Record text: {item.about}</small>}
++              </td>
+               <td>{item.status}</td><td><a href={item.sourceUrl} target="_blank" rel="noreferrer">Original ↗</a></td>
+             </tr>
+           ))}</tbody>
+diff --git a/apps/web/lib/types.ts b/apps/web/lib/types.ts
+index 9570668..6ac5553 100644
+--- a/apps/web/lib/types.ts
++++ b/apps/web/lib/types.ts
+@@ -120,6 +120,9 @@ export type ReportEvidence = {
+   technicalLabel: string;
+   title: string;
+   about: string;
++  /** Plain-English description: written by the local language model, or the record text. */
++  description?: string;
++  descriptionSource?: "language model" | "record text";
+   topics: string[];
+   timing: string;
+   keyRecord: boolean;
+@@ -146,6 +149,7 @@ export type Report = {
+   };
+   narrativeParagraphs: string[];
+   narrativeMode: string;
++  descriptionMode?: string;
+   scoring: {
+     overall: number | null;
+     label: string;
+diff --git a/packages/reporting/README.md b/packages/reporting/README.md
+index d5d066f..d1d2b6c 100644
+--- a/packages/reporting/README.md
++++ b/packages/reporting/README.md
+@@ -1,17 +1,51 @@
+ # reporting - slice 6 (Phoenix)
+ 
+-Turns any company's public records into an outlook report: the possible upcoming project, estimated likelihood, activity trend, stage, what to watch for, every record with its timestamps and subject, and the scoring. Every narrative paragraph cites numbered records, and every report carries the disclaimer.
++Turns any company's public records into an outlook report: the possible upcoming project, estimated likelihood, activity trend, stage, what to watch for, every record with its timestamps, a plain-English description and the scoring. Every analysis paragraph cites numbered records, and every report carries the disclaimer.
+ 
+ ```python
+-from packages.reporting.reporting import build_report, records_investigation, to_html, to_markdown, writer_from_env
++from packages.reporting.reporting import build_report, to_html, to_markdown, writers_from_env
+ 
+-report = build_report(investigation, writer=writer_from_env())
++writer, describer = writers_from_env()
++report = build_report(investigation, writer=writer, describer=describer)
+ html, markdown = to_html(report), to_markdown(report)
+ ```
+ 
+ - `build_report` takes a live or snapshot investigation. For a company with no grouped signal, `records_investigation` builds one from its collected records.
+-- **Narrative:** `writer_from_env()` uses Claude (Anthropic Messages API, default model `claude-opus-5-5`) when `ANTHROPIC_API_KEY` is set, and the rule writer otherwise. A model answer is used only if every paragraph cites real record numbers; refusals, errors or bad citations fall back to rules. Answers are cached per prompt and capped by `SIGNALMAP_LLM_MAX_CALLS` (default 200). Set `SIGNALMAP_LLM=off` to force rules, `SIGNALMAP_LLM_MODEL` to change the model. Tests never call a model.
+-- **API:** `POST /companies?name=...&domain=...` finds or adds any company and starts collecting it. `GET /companies/{id}/report?format=json|markdown|html` works for every company, with or without a signal.
+-- **Web:** the home page has an "Analyse company" box; each company page shows the outlook, the cited narrative and every record.
++- **Language model (local Qwen):** a local Qwen model writes (1) a one-sentence description of each record, from that record's own fields only, and (2) the analysis: the cited outlook paragraphs. It is called through the OpenAI-compatible API that Ollama, llama.cpp `llama-server` and LM Studio all serve on localhost, so nothing leaves the machine and no API key is needed.
++- **Fallback:** when the model server is not running, the first call fails at once, and the report uses the record's own text and the rule-based analysis (`descriptionMode` / `narrativeMode` say which was used). Model analysis is only accepted when every paragraph cites real record numbers; a description is dropped if it names a record that was not asked for or contains a link. The record's original text and link always stay next to the model's description.
++- **API:** `POST /companies?name=...&domain=...` finds or adds any company and starts collecting it. `GET /companies/{id}/report?format=json|markdown|html` works for every company, with or without a signal. Reports that use the model run one at a time, so a single GPU is not overloaded.
++- **Web:** the home page has an "Analyse company" box; each company page shows the outlook, the cited analysis and every record with its description.
+ 
+-Tests: `python -m pytest packages/reporting apps/api/tests/test_report_api.py` and `npm --workspace apps/web test`.
++## Running Qwen on a 16 GB laptop GPU (RTX 4090 Laptop) with Windows
++
++The complete setup, from installing Python to troubleshooting, is in the repository's [SETUP.md](../../SETUP.md). In short:
++
++1. Install Ollama for Windows from https://ollama.com/download. It runs in the background on `http://localhost:11434` and uses the NVIDIA GPU automatically (keep the NVIDIA driver up to date).
++2. In PowerShell, check the GPU memory, download the model (about 12 GB on disk, 6-bit) and check it answers:
++   ```powershell
++   nvidia-smi --query-gpu=name,memory.total --format=csv
++   ollama pull qwen2.5:14b-instruct-q6_K
++   ollama run qwen2.5:14b-instruct-q6_K "Say hello in five words."
++   ollama ps   # PROCESSOR should read 100% GPU
++   ```
++3. Start the API in the same way as before. With no settings it uses `http://localhost:11434/v1` and `qwen2.5:14b-instruct-q6_K`.
++4. Open a company page. The analysis is labelled "Written by a local language model (Qwen)", and model-written descriptions show the record text underneath.
++
++Model choice: with 16 GB of VRAM the default `qwen2.5:14b-instruct-q6_K` uses about 13 to 14 GB of VRAM while running, leaving 2 to 3 GB free. For more room, `qwen2.5:14b` (4-bit) uses about 10 to 11 GB and is slightly less accurate. `qwen3:14b` also fits; its reasoning text is removed automatically. 32B models need about 20 GB at 4-bit and do not fit in 16 GB. With 8 GB (for example an RTX 4060 laptop GPU) set `SIGNALMAP_LLM_MODEL` to `qwen2.5:7b` or `qwen3:8b`; a 14B model would spill to the CPU and run slowly.
++
++Settings (all optional):
++
++| Variable | Default | Purpose |
++|---|---|---|
++| `SIGNALMAP_LLM` | on | `off` always uses the rule-based text |
++| `SIGNALMAP_LLM_BASE_URL` | `http://localhost:11434/v1` | e.g. `http://localhost:8080/v1` for llama.cpp, `http://localhost:1234/v1` for LM Studio |
++| `SIGNALMAP_LLM_MODEL` | `qwen2.5:14b-instruct-q6_K` | model name as the server knows it |
++| `SIGNALMAP_LLM_API_KEY` | none | only for servers that require one |
++| `SIGNALMAP_LLM_TIMEOUT` | `120` | seconds per model request |
++| `SIGNALMAP_LLM_MAX_CALLS` | `500` | cap on model calls per API process; answers are cached per prompt |
++
++In PowerShell, for example: `$env:SIGNALMAP_LLM_MODEL = "qwen2.5:7b"` before starting the API.
++
++Each report describes up to 40 records (key records first, then the newest), six per model call, so a first report takes a few model calls; repeat views come from the cache.
++
++Tests: `python -m pytest packages/reporting apps/api/tests/test_report_api.py` and `npm --workspace apps/web test`. Tests and CI use fake models and `SIGNALMAP_LLM=off`; they never call a real model.
+diff --git a/packages/reporting/reporting/__init__.py b/packages/reporting/reporting/__init__.py
+index 8adbd08..57647f2 100644
+--- a/packages/reporting/reporting/__init__.py
++++ b/packages/reporting/reporting/__init__.py
+@@ -1,3 +1,6 @@
++from collections.abc import Callable
++
++from .describe import EvidenceDescriber, LlmEvidenceDescriber, RecordTextDescriber
+ from .export import to_html, to_markdown
+ from .llm import complete_from_env
+ from .narrative import (
+@@ -9,17 +12,32 @@ from .records import records_investigation
+ from .report import DISCLAIMER, REPORT_VERSION, build_report
+ 
+ 
++def writers_from_env(
++    complete: Callable[[str], str] | None = None,
++) -> tuple[NarrativeWriter, EvidenceDescriber]:
++    """The analysis writer and evidence describer, sharing one local model client.
++
++    Without a model (``SIGNALMAP_LLM=off``) both use fixed rules. With one,
++    each still falls back to rules whenever the model is unreachable.
++    """
++    complete = complete or complete_from_env()
++    if complete is None:
++        return RuleNarrativeWriter(), RecordTextDescriber()
++    return LlmNarrativeWriter(complete), LlmEvidenceDescriber(complete)
++
++
+ def writer_from_env() -> NarrativeWriter:
+-    """Use the configured language model when an API key is set, otherwise rules."""
+-    complete = complete_from_env()
+-    return LlmNarrativeWriter(complete) if complete else RuleNarrativeWriter()
++    return writers_from_env()[0]
+ 
+ 
+ __all__ = [
+     "DISCLAIMER",
+     "REPORT_VERSION",
++    "EvidenceDescriber",
++    "LlmEvidenceDescriber",
+     "LlmNarrativeWriter",
+     "NarrativeWriter",
++    "RecordTextDescriber",
+     "RuleNarrativeWriter",
+     "build_report",
+     "complete_from_env",
+@@ -27,4 +45,5 @@ __all__ = [
+     "to_html",
+     "to_markdown",
+     "writer_from_env",
++    "writers_from_env",
+ ]
+diff --git a/packages/reporting/reporting/describe.py b/packages/reporting/reporting/describe.py
+new file mode 100644
+index 0000000..109092e
+--- /dev/null
++++ b/packages/reporting/reporting/describe.py
+@@ -0,0 +1,103 @@
++"""Evidence descriptions: one plain-English sentence per public record.
++
++The language-model describer asks the local model to describe a few records
++per call, using only each record's own fields. Any record it skips, or
++describes badly, keeps the record's own text, so a report never depends on
++the model being available. The original record text is always kept next to
++the description.
++"""
++
++from __future__ import annotations
++
++import re
++from collections.abc import Callable, Mapping, Sequence
++from typing import Any, Protocol
++
++from .llm import ModelUnavailableError
++
++DESCRIPTION_LINE = re.compile(r"^\s*\[(\d+)\]\s*(.+?)\s*$")
++MAX_DESCRIPTION_CHARS = 400
++
++
++class EvidenceDescriber(Protocol):
++    mode: str
++
++    def describe(self, company: str, evidence: Sequence[Mapping[str, Any]]) -> dict[int, str]: ...
++
++
++class RecordTextDescriber:
++    """No model: each record is described by its own observed claim."""
++
++    mode = "record text"
++
++    def describe(self, company: str, evidence: Sequence[Mapping[str, Any]]) -> dict[int, str]:
++        return {}
++
++
++class LlmEvidenceDescriber:
++    """Describe records with a language model, in small batches.
++
++    ``limit`` caps how many records are described per report (key records
++    first, then the newest), which keeps a report quick on a laptop GPU.
++    """
++
++    def __init__(self, complete: Callable[[str], str], *, batch_size: int = 6, limit: int = 40) -> None:
++        self._complete = complete
++        self._batch_size = batch_size
++        self._limit = limit
++        self.mode = "language model"
++
++    def describe(self, company: str, evidence: Sequence[Mapping[str, Any]]) -> dict[int, str]:
++        key = sorted((item for item in evidence if item.get("keyRecord")), key=lambda item: str(item.get("publishedAt")))
++        rest = sorted((item for item in evidence if not item.get("keyRecord")), key=lambda item: str(item.get("publishedAt")), reverse=True)
++        selected = [*key, *rest][: self._limit]
++        descriptions: dict[int, str] = {}
++        for start in range(0, len(selected), self._batch_size):
++            batch = selected[start : start + self._batch_size]
++            try:
++                answer = self._complete(build_description_prompt(company, batch))
++            except ModelUnavailableError:
++                break
++            except Exception:  # noqa: BLE001 - a failed batch keeps the record text
++                answer = ""
++            descriptions.update(parse_descriptions(answer, {int(item["number"]) for item in batch}))
++        if selected and not descriptions:
++            self.mode = "record text (language model unavailable)"
++        else:
++            self.mode = "language model"
++        return descriptions
++
++
++def build_description_prompt(company: str, records: Sequence[Mapping[str, Any]]) -> str:
++    blocks = []
++    for item in records:
++        fields = [
++            f"source: {item.get('sourceLabel')}",
++            f"published: {str(item.get('publishedAt'))[:10]}",
++            f"title: {item.get('title')}" if item.get("title") else "",
++            f"record text: {item.get('about')}" if item.get("about") else "",
++            f"technical label: {item.get('technicalLabel')}" if item.get("technicalLabel") else "",
++            f"topics: {', '.join(item.get('topics') or [])}" if item.get("topics") else "",
++            f"timing: {item.get('timing')}" if item.get("timing") else "",
++        ]
++        blocks.append(f"[{item['number']}]\n" + "\n".join(f"  {field}" for field in fields if field))
++    return (
++        f"Below are public records collected about {company}. For each record, write one plain-English "
++        "sentence (at most 35 words) saying what the record is and what it shows about the company's "
++        "activity. Use only that record's own fields. Do not guess at plans, add facts, give advice or "
++        "name people.\n\n"
++        + "\n\n".join(blocks)
++        + "\n\nAnswer with one line per record, in the form:\n[number] sentence"
++    )
++
++
++def parse_descriptions(answer: str, expected: set[int]) -> dict[int, str]:
++    descriptions: dict[int, str] = {}
++    for line in answer.splitlines():
++        match = DESCRIPTION_LINE.match(line)
++        if not match:
++            continue
++        number, text = int(match.group(1)), match.group(2).strip().strip('"')
++        if number in expected and number not in descriptions and 0 < len(text) <= MAX_DESCRIPTION_CHARS and "http" not in text:
++            descriptions[number] = text
++    return descriptions
+diff --git a/packages/reporting/reporting/export.py b/packages/reporting/reporting/export.py
+index ebd4e44..a74f070 100644
+--- a/packages/reporting/reporting/export.py
++++ b/packages/reporting/reporting/export.py
+@@ -62,16 +62,18 @@ def to_markdown(report: Mapping[str, Any]) -> str:
+         lines += [f"| {point['period']} | {point['count']} |" for point in trend["history"]]
+         lines.append("")
+ 
++    lines += ["## All evidence", ""]
++    if report.get("descriptionMode") == "language model":
++        lines += ["Descriptions were written by a local language model from each record; the record's own text is shown next to it.", ""]
+     lines += [
+-        "## All evidence",
+-        "",
+-        "| # | Published | First seen by SignalMap | Source | What it is about | Status |",
+-        "|---|---|---|---|---|---|",
++        "| # | Published | First seen by SignalMap | Source | Description | Record text | Status |",
++        "|---|---|---|---|---|---|---|",
+     ]
+     for item in report["evidence"]:
+         about = item["about"].replace("|", "\\|")
++        description = _description(item).replace("|", "\\|")
+         lines.append(
+-            f"| {item['number']} | {_date(item['publishedAt'])} | {_date(item['firstSeenAt'])} | {item['sourceLabel']} | {about} | {item['status']} |"
++            f"| {item['number']} | {_date(item['publishedAt'])} | {_date(item['firstSeenAt'])} | {item['sourceLabel']} | {description} | {about} | {item['status']} |"
+         )
+     lines += ["", "**Links to the original records**", ""]
+     lines += [f"{item['number']}. <{item['sourceUrl']}>" for item in report["evidence"]]
+@@ -115,7 +117,7 @@ def to_html(report: Mapping[str, Any]) -> str:
+         f'<tr id="source-{item["number"]}"{" class=key" if item["keyRecord"] else ""}><td class=num>{item["number"]}</td>'
+         f'<td>{escape(_date(item["publishedAt"]))}</td><td>{escape(_date(item["firstSeenAt"]))}</td>'
+         f'<td>{escape(item["sourceLabel"])}<div class=meta>{escape(item["technicalLabel"])}</div></td>'
+-        f'<td>{escape(item["about"])}<div class=meta>{escape(", ".join(item["topics"]))}{" · " + escape(item["timing"]) if item["timing"] else ""}</div></td>'
++        f'<td>{escape(_description(item))}{_record_text(item)}<div class=meta>{escape(", ".join(item["topics"]))}{" · " + escape(item["timing"]) if item["timing"] else ""}</div></td>'
+         f'<td>{escape(item["status"])}</td>'
+         f'<td><a href="{escape(item["sourceUrl"], quote=True)}" rel="noreferrer">Original</a><div class=meta>{escape(item["sourceRecordId"])}</div></td></tr>'
+         for item in report["evidence"]
+@@ -164,7 +166,7 @@ sup a{{text-decoration:none}} td{{word-break:break-word}}
+ <ul class="meta">{buckets}</ul>
+ {history_block}
+ <h2>All evidence ({len(report["evidence"])} records)</h2>
+-<table><thead><tr><th>#</th><th>Published</th><th>First seen</th><th>Source</th><th>What it is about</th><th>Status</th><th>Record</th></tr></thead><tbody>{rows}</tbody></table>
++<table><thead><tr><th>#</th><th>Published</th><th>First seen</th><th>Source</th><th>Description</th><th>Status</th><th>Record</th></tr></thead><tbody>{rows}</tbody></table>
+ {clusters}{not_claimed}
+ <p class="disclaimer">{disclaimer}</p>
+ <p class="meta no-print">Use your browser's Print command to save this report as a PDF.</p>
+@@ -177,3 +179,14 @@ def _linked(paragraph: str) -> str:
+         lambda match: f'<sup><a href="#source-{match.group(1)}">[{match.group(1)}]</a></sup>',
+         escape(paragraph),
+     )
++
++
++def _description(item: Mapping[str, Any]) -> str:
++    """The model's description when there is one, otherwise the record's own text."""
++    return str(item.get("description") or item["about"])
++
++
++def _record_text(item: Mapping[str, Any]) -> str:
++    if item.get("descriptionSource") != "language model":
++        return ""
++    return f'<div class=meta>Written by a local language model. Record text: {escape(item["about"])}</div>'
+diff --git a/packages/reporting/reporting/llm.py b/packages/reporting/reporting/llm.py
+index 5d6a623..672eb5f 100644
+--- a/packages/reporting/reporting/llm.py
++++ b/packages/reporting/reporting/llm.py
+@@ -1,61 +1,137 @@
+-"""Language-model client for report narratives.
++"""Local language-model client for report text (Qwen through an OpenAI-compatible API).
+ 
+-The narrative uses Claude through the official Anthropic SDK when an API key
+-is configured. Without a key (as in CI and tests) ``complete_from_env``
+-returns None and reports use the rule writer, so no test ever calls a model.
++SignalMap runs Qwen on the user's own machine through Ollama, llama.cpp's
++``llama-server`` or LM Studio. All three serve the OpenAI chat-completions
++API on localhost, so one small HTTP client covers them and no provider SDK
++is needed. The default model, ``qwen2.5:14b-instruct-q6_K`` (6-bit), uses
++about 13 to 14 GB of VRAM, so it runs fully on a 16 GB laptop GPU such as the
++RTX 4090 Laptop with 2 to 3 GB to spare; use ``qwen2.5:7b`` on an 8 GB card.
++
++When the server is not running, the first call fails fast and every report
++uses the rule writer until the server comes back. Tests set
++``SIGNALMAP_LLM=off`` or pass a fake ``post`` function, so no test ever
++calls a model.
+ 
+ Environment:
+-- ``ANTHROPIC_API_KEY``: enables the model.
+-- ``SIGNALMAP_LLM_MODEL``: model id, default ``claude-opus-5-5``.
+-- ``SIGNALMAP_LLM``: set to ``off`` to force the rule writer.
+-- ``SIGNALMAP_LLM_MAX_CALLS``: hard cap on model calls per process (default 200).
++- ``SIGNALMAP_LLM``: set to ``off`` to always use the rule writer.
++- ``SIGNALMAP_LLM_BASE_URL``: default ``http://localhost:11434/v1`` (Ollama).
++- ``SIGNALMAP_LLM_MODEL``: default ``qwen2.5:14b-instruct-q6_K``.
++- ``SIGNALMAP_LLM_API_KEY``: only for servers that require one.
++- ``SIGNALMAP_LLM_TIMEOUT``: seconds per request, default 120.
++- ``SIGNALMAP_LLM_MAX_CALLS``: cap on model calls per process, default 500.
+ """
+ 
+ from __future__ import annotations
+ 
+ import hashlib
++import json
+ import os
+-from collections.abc import Callable
++import re
++import time
++from collections.abc import Callable, Mapping
+ from typing import Any
++from urllib.error import URLError
++from urllib.parse import urlparse
++from urllib.request import ProxyHandler, Request, build_opener
+ 
+-DEFAULT_MODEL = "claude-opus-5-5"
+-# Models that accept server-side refusal fallbacks with the "default" routing.
+-FALLBACK_MODELS = {"claude-opus-5-5", "claude-opus-5", "claude-fable-5-1", "claude-sonnet-5-5"}
++DEFAULT_BASE_URL = "http://localhost:11434/v1"
++DEFAULT_MODEL = "qwen2.5:14b-instruct-q6_K"
++RETRY_AFTER_SECONDS = 60.0
+ 
+ SYSTEM_PROMPT = (
+-    "You write short, neutral outlook summaries for SignalMap, a tool that estimates what a "
+-    "company may be preparing from public records. Use only the facts you are given, cite "
+-    "record numbers in square brackets, never present an estimate as a confirmed plan, and "
+-    "never give investment, legal or financial advice. Reply with the summary text only."
++    "You write short, neutral text for SignalMap, a tool that estimates what a company may be "
++    "preparing from public records. Use only the facts you are given, cite record numbers in "
++    "square brackets when asked, never present an estimate as a confirmed plan, never give "
++    "investment, legal or financial advice, and never name individual people. Reply in English "
++    "with the requested text only."
+ )
+ 
++LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
++# A system proxy must never see requests to the model on this machine.
++DIRECT = build_opener(ProxyHandler({}))
++THINKING = re.compile(r"<think>.*?</think>", re.DOTALL)
++
++Post = Callable[[str, Mapping[str, Any], Mapping[str, str], float], Mapping[str, Any]]
+ 
+-class ModelRefusedError(RuntimeError):
+-    """The model declined the request; the caller falls back to rules."""
+ 
++class ModelUnavailableError(RuntimeError):
++    """The local model server could not be reached; the caller falls back to rules."""
+ 
+-def anthropic_complete(client: Any, *, model: str = DEFAULT_MODEL) -> Callable[[str], str]:
+-    """Return a prompt -> text function backed by the Anthropic Messages API."""
++
++def http_post_json(url: str, payload: Mapping[str, Any], headers: Mapping[str, str], timeout: float) -> Mapping[str, Any]:
++    request = Request(url, data=json.dumps(payload).encode(), headers={**headers, "Content-Type": "application/json"}, method="POST")
++    opener = DIRECT if urlparse(url).hostname in LOCAL_HOSTS else build_opener()
++    try:
++        with opener.open(request, timeout=timeout) as response:
++            return json.loads(response.read())
++    except (URLError, TimeoutError, ConnectionError) as error:
++        raise ModelUnavailableError(f"language model server not reachable at {url}: {error}") from error
++
++
++def openai_compatible_complete(
++    *,
++    base_url: str = DEFAULT_BASE_URL,
++    model: str = DEFAULT_MODEL,
++    api_key: str = "",
++    timeout: float = 120.0,
++    post: Post = http_post_json,
++) -> Callable[[str], str]:
++    """Return a prompt -> text function backed by a chat-completions endpoint."""
++    url = base_url.rstrip("/") + "/chat/completions"
++    headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
+ 
+     def complete(prompt: str) -> str:
+-        options: dict[str, Any] = {}
+-        if model in FALLBACK_MODELS:
+-            options = {"betas": ["server-side-fallback-2026-07-01"], "fallbacks": "default"}
+-        response = client.beta.messages.create(
+-            model=model,
+-            max_tokens=16000,
+-            system=SYSTEM_PROMPT,
+-            messages=[{"role": "user", "content": prompt}],
+-            output_config={"effort": "medium"},
+-            **options,
++        response = post(
++            url,
++            {
++                "model": model,
++                "messages": [
++                    {"role": "system", "content": SYSTEM_PROMPT},
++                    {"role": "user", "content": prompt},
++                ],
++                "temperature": 0.2,
++                "max_tokens": 900,
++                "stream": False,
++            },
++            headers,
++            timeout,
+         )
+-        if response.stop_reason == "refusal":
+-            raise ModelRefusedError("the model declined to write this narrative")
+-        return "".join(block.text for block in response.content if block.type == "text")
++        choices = response.get("choices") or []
++        if not choices:
++            raise RuntimeError("language model returned no choices")
++        text = str((choices[0].get("message") or {}).get("content") or "")
++        # Qwen3 models may include their reasoning; only the answer is kept.
++        return THINKING.sub("", text).strip()
+ 
+     return complete
+ 
+ 
++def fail_fast(
++    complete: Callable[[str], str],
++    *,
++    retry_after: float = RETRY_AFTER_SECONDS,
++    clock: Callable[[], float] = time.monotonic,
++) -> Callable[[str], str]:
++    """After the server is unreachable once, skip calls for ``retry_after`` seconds.
++
++    A report can ask for dozens of descriptions; without this each would wait
++    for its own connection error.
++    """
++    down_until = 0.0
++
++    def wrapped(prompt: str) -> str:
++        nonlocal down_until
++        if clock() < down_until:
++            raise ModelUnavailableError("language model server was unreachable a moment ago")
++        try:
++            return complete(prompt)
++        except ModelUnavailableError:
++            down_until = clock() + retry_after
++            raise
++
++    return wrapped
++
++
+ def cached_and_capped(complete: Callable[[str], str], *, max_calls: int) -> Callable[[str], str]:
+     """Reuse answers for identical prompts and stop calling the model after ``max_calls``."""
+     cache: dict[str, str] = {}
+@@ -68,24 +144,25 @@ def cached_and_capped(complete: Callable[[str], str], *, max_calls: int) -> Call
+             return cache[key]
+         if calls >= max_calls:
+             raise RuntimeError("language model usage cap reached")
++        answer = complete(prompt)
+         calls += 1
+-        cache[key] = complete(prompt)
+-        return cache[key]
++        cache[key] = answer
++        return answer
+ 
+     return wrapped
+ 
+ 
+-def complete_from_env(environ: Any = os.environ) -> Callable[[str], str] | None:
+-    """Build the configured model client, or None to use the rule writer."""
++def complete_from_env(environ: Mapping[str, str] = os.environ, *, post: Post = http_post_json) -> Callable[[str], str] | None:
++    """Build the configured local model client, or None when it is switched off."""
+     if str(environ.get("SIGNALMAP_LLM", "")).lower() in {"0", "off", "false", "no", "rules"}:
+         return None
+-    if not environ.get("ANTHROPIC_API_KEY"):
+-        return None
+-    try:
+-        import anthropic
+-    except ImportError:
+-        return None
+-    client = anthropic.Anthropic(timeout=90.0)
+-    model = str(environ.get("SIGNALMAP_LLM_MODEL") or DEFAULT_MODEL)
+-    max_calls = int(environ.get("SIGNALMAP_LLM_MAX_CALLS") or 200)
+-    return cached_and_capped(anthropic_complete(client, model=model), max_calls=max_calls)
++    complete = openai_compatible_complete(
++        base_url=str(environ.get("SIGNALMAP_LLM_BASE_URL") or DEFAULT_BASE_URL),
++        model=str(environ.get("SIGNALMAP_LLM_MODEL") or DEFAULT_MODEL),
++        api_key=str(environ.get("SIGNALMAP_LLM_API_KEY") or ""),
++        timeout=float(environ.get("SIGNALMAP_LLM_TIMEOUT") or 120),
++        post=post,
++    )
++    max_calls = int(environ.get("SIGNALMAP_LLM_MAX_CALLS") or 500)
++    # Failures are not cached, so a server started later is picked up.
++    return cached_and_capped(fail_fast(complete), max_calls=max_calls)
+diff --git a/packages/reporting/reporting/report.py b/packages/reporting/reporting/report.py
+index ea60fff..fd6e264 100644
+--- a/packages/reporting/reporting/report.py
++++ b/packages/reporting/reporting/report.py
+@@ -13,6 +13,7 @@ from collections.abc import Mapping, Sequence
+ from datetime import datetime, timezone
+ from typing import Any
+ 
++from .describe import EvidenceDescriber, RecordTextDescriber
+ from .narrative import (
+     NarrativeWriter,
+     RuleNarrativeWriter,
+@@ -21,7 +22,7 @@ from .narrative import (
+ )
+ from .outlook import build_outlook, time_class_label
+ 
+-REPORT_VERSION = "company-outlook-2.0.0"
++REPORT_VERSION = "company-outlook-2.1.0"
+ 
+ DISCLAIMER = (
+     "SignalMap estimates possible company activity from public records. It is not "
+@@ -35,6 +36,7 @@ def build_report(
+     investigation: Mapping[str, Any],
+     *,
+     writer: NarrativeWriter | None = None,
++    describer: EvidenceDescriber | None = None,
+     signal_strength: Mapping[str, Any] | None = None,
+     topic: str = "",
+     generated_at: datetime | None = None,
+@@ -43,6 +45,8 @@ def build_report(
+ 
+     ``signal_strength`` fills in scoring when the investigation has none
+     (the cached snapshot keeps its score in the discovery ranking).
++    ``describer`` writes a plain-English description for each record; any
++    record it leaves out is described by its own text.
+     """
+     key_records = _sorted(investigation.get("events") or [])
+     all_records = _sorted(investigation.get("allEvents") or key_records)
+@@ -53,6 +57,12 @@ def build_report(
+         all_records = _sorted([*all_records, *missing])
+ 
+     evidence = [_evidence(number, record, key_ids) for number, record in enumerate(all_records, start=1)]
++    describer = describer or RecordTextDescriber()
++    descriptions = describer.describe(str(investigation["company"]["name"]), evidence) if evidence else {}
++    for item in evidence:
++        written = descriptions.get(item["number"])
++        item["description"] = written or item["about"]
++        item["descriptionSource"] = "language model" if written else "record text"
+     numbers = {item["obsId"]: item["number"] for item in evidence}
+     key_evidence = [item for item in evidence if item["keyRecord"]]
+     strength = investigation.get("signalStrength") or signal_strength
+@@ -80,6 +90,7 @@ def build_report(
+         "narrative": narrative,
+         "narrativeParagraphs": paragraphs_of(narrative),
+         "narrativeMode": writer.mode if evidence else "rules",
++        "descriptionMode": describer.mode if evidence else "record text",
+         "mode": str(investigation.get("mode") or "live"),
+         "scoring": _scoring(investigation, strength),
+         "clusters": [_cluster(investigation, key_records, numbers, strength)] if key_records else [],
+diff --git a/packages/reporting/tests/test_records_and_llm.py b/packages/reporting/tests/test_records_and_llm.py
+index 7afce8c..48f1db7 100644
+--- a/packages/reporting/tests/test_records_and_llm.py
++++ b/packages/reporting/tests/test_records_and_llm.py
+@@ -1,16 +1,25 @@
+ from __future__ import annotations
+ 
++import re
+ from datetime import datetime, timezone
+-from types import SimpleNamespace
+ 
+ import pytest
+-from reporting import build_report, records_investigation
++from reporting import (
++    LlmEvidenceDescriber,
++    RecordTextDescriber,
++    RuleNarrativeWriter,
++    build_report,
++    records_investigation,
++    writers_from_env,
++)
+ from reporting.llm import (
+     DEFAULT_MODEL,
+-    ModelRefusedError,
+-    anthropic_complete,
++    ModelUnavailableError,
+     cached_and_capped,
+     complete_from_env,
++    fail_fast,
++    http_post_json,
++    openai_compatible_complete,
+ )
+ 
+ NOW = datetime(2026, 10, 1, tzinfo=timezone.utc)
+@@ -55,47 +64,61 @@ def test_records_investigation_lists_records_and_builds_monthly_history() -> Non
+     assert result["outlook"]["trend"]["direction"] == "Steady"
+ 
+ 
+-class FakeMessages:
+-    def __init__(self, response) -> None:
+-        self.response = response
+-        self.calls: list[dict] = []
++class FakeServer:
++    """Stands in for the local Ollama / llama.cpp server."""
+ 
+-    def create(self, **kwargs):
+-        self.calls.append(kwargs)
+-        return self.response
++    def __init__(self, text: str = "Narrative [1].", *, down: bool = False) -> None:
++        self.text = text
++        self.down = down
++        self.calls: list[tuple[str, dict, dict, float]] = []
+ 
++    def __call__(self, url: str, payload: dict, headers: dict, timeout: float) -> dict:
++        self.calls.append((url, payload, headers, timeout))
++        if self.down:
++            raise ModelUnavailableError("connection refused")
++        return {"choices": [{"message": {"role": "assistant", "content": self.text}}]}
+ 
+-def fake_client(text: str = "Narrative [1].", stop_reason: str = "end_turn"):
+-    response = SimpleNamespace(
+-        stop_reason=stop_reason,
+-        content=[SimpleNamespace(type="thinking", text=""), SimpleNamespace(type="text", text=text)],
+-    )
+-    return SimpleNamespace(beta=SimpleNamespace(messages=FakeMessages(response)))
+ 
++def test_local_client_posts_chat_completion_and_returns_text() -> None:
++    server = FakeServer()
++
++    assert openai_compatible_complete(post=server)("Prompt") == "Narrative [1]."
++    url, payload, headers, _ = server.calls[0]
++    assert url == "http://localhost:11434/v1/chat/completions"
++    assert payload["model"] == DEFAULT_MODEL == "qwen2.5:14b-instruct-q6_K"
++    assert payload["messages"][1] == {"role": "user", "content": "Prompt"}
++    assert "investment" in payload["messages"][0]["content"]
++    assert headers == {}
+ 
+-def test_anthropic_complete_sends_prompt_and_returns_text() -> None:
+-    client = fake_client()
+ 
+-    assert anthropic_complete(client)("Prompt") == "Narrative [1]."
+-    call = client.beta.messages.calls[0]
+-    assert call["model"] == DEFAULT_MODEL == "claude-opus-5-5"
+-    assert call["messages"] == [{"role": "user", "content": "Prompt"}]
+-    assert call["fallbacks"] == "default"
+-    assert call["betas"] == ["server-side-fallback-2026-07-01"]
+-    assert "investment" in call["system"]
++def test_local_client_drops_qwen_thinking_and_sends_key_when_set() -> None:
++    server = FakeServer("<think>reasoning</think>\nAnswer [1].")
+ 
++    text = openai_compatible_complete(base_url="http://127.0.0.1:8080/v1/", api_key="k", post=server)("Prompt")
+ 
+-def test_anthropic_complete_skips_fallbacks_for_other_models() -> None:
+-    client = fake_client()
++    assert text == "Answer [1]."
++    assert server.calls[0][0] == "http://127.0.0.1:8080/v1/chat/completions"
++    assert server.calls[0][2] == {"Authorization": "Bearer k"}
+ 
+-    anthropic_complete(client, model="claude-haiku-4-5")("Prompt")
+ 
+-    assert "fallbacks" not in client.beta.messages.calls[0]
++def test_unreachable_server_fails_fast_until_retry_time() -> None:
++    server = FakeServer(down=True)
++    now = [0.0]
++    complete = fail_fast(openai_compatible_complete(post=server), retry_after=60, clock=lambda: now[0])
+ 
++    for _ in range(3):
++        with pytest.raises(ModelUnavailableError):
++            complete("Prompt")
++    assert len(server.calls) == 1
+ 
+-def test_refusal_raises_so_the_report_falls_back_to_rules() -> None:
+-    with pytest.raises(ModelRefusedError):
+-        anthropic_complete(fake_client(stop_reason="refusal"))("Prompt")
++    server.down = False
++    now[0] = 61
++    assert complete("Prompt") == "Narrative [1]."
++
++
++def test_real_http_client_reports_a_closed_port_as_unavailable() -> None:
++    with pytest.raises(ModelUnavailableError):
++        http_post_json("http://127.0.0.1:9/v1/chat/completions", {}, {}, 2)
+ 
+ 
+ def test_cache_reuses_answers_and_cap_stops_calls() -> None:
+@@ -114,15 +137,123 @@ def test_cache_reuses_answers_and_cap_stops_calls() -> None:
+     assert calls == ["a", "b"]
+ 
+ 
+-@pytest.mark.parametrize(
+-    "environ",
+-    [{}, {"ANTHROPIC_API_KEY": "key", "SIGNALMAP_LLM": "off"}],
+-)
+-def test_no_key_or_switched_off_means_rules(environ: dict) -> None:
+-    assert complete_from_env(environ) is None
++def test_switched_off_means_rules(monkeypatch: pytest.MonkeyPatch) -> None:
++    assert complete_from_env({"SIGNALMAP_LLM": "off"}) is None
++    monkeypatch.setenv("SIGNALMAP_LLM", "off")
++
++    narrative_writer, describer = writers_from_env()
++
++    assert isinstance(narrative_writer, RuleNarrativeWriter)
++    assert isinstance(describer, RecordTextDescriber)
++
++
++def test_environment_configures_the_local_server() -> None:
++    server = FakeServer()
++    complete = complete_from_env(
++        {"SIGNALMAP_LLM_BASE_URL": "http://localhost:1234/v1", "SIGNALMAP_LLM_MODEL": "qwen3:8b"}, post=server
++    )
++
++    assert complete is not None
++    assert complete("Prompt") == "Narrative [1]."
++    assert server.calls[0][0] == "http://localhost:1234/v1/chat/completions"
++    assert server.calls[0][1]["model"] == "qwen3:8b"
++
++
++def evidence_item(number: int, *, key: bool = False, date: str = "2026-09-01") -> dict:
++    return {
++        "number": number,
++        "keyRecord": key,
++        "publishedAt": f"{date}T00:00:00Z",
++        "sourceLabel": "FCC equipment authorization",
++        "title": f"Grant {number}",
++        "about": f"Record {number} text",
++        "technicalLabel": "FCC grant",
++        "topics": ["radio"],
++        "timing": "Before launch",
++    }
++
++
++def test_descriptions_are_parsed_per_record_and_bad_lines_dropped() -> None:
++    prompts: list[str] = []
++
++    def model(prompt: str) -> str:
++        prompts.append(prompt)
++        return (
++            "[1] An FCC grant for a radio module.\n"
++            "[2] See https://example.com for details.\n"
++            "[9] A record that was not asked for.\n"
++            "Some chatter."
++        )
++
++    describer = LlmEvidenceDescriber(model)
++    descriptions = describer.describe("Example Motors", [evidence_item(1), evidence_item(2)])
++
++    assert descriptions == {1: "An FCC grant for a radio module."}
++    assert describer.mode == "language model"
++    assert "Example Motors" in prompts[0]
++    assert "record text: Record 1 text" in prompts[0]
++    assert "Use only that record's own fields" in prompts[0]
+ 
+ 
+-def test_key_enables_the_model_client() -> None:
+-    pytest.importorskip("anthropic")
++def test_describer_batches_key_records_first_and_respects_limit() -> None:
++    batches: list[list[int]] = []
++
++    def model(prompt: str) -> str:
++        numbers = [int(n) for n in re.findall(r"^\[(\d+)\]$", prompt, re.MULTILINE)]
++        batches.append(numbers)
++        return "\n".join(f"[{n}] Described {n}." for n in numbers)
++
++    items = [evidence_item(n, key=n == 2, date=f"2026-09-{n:02d}") for n in range(1, 6)]
++    descriptions = LlmEvidenceDescriber(model, batch_size=2, limit=3).describe("X", items)
++
++    assert batches == [[2, 5], [4]]
++    assert sorted(descriptions) == [2, 4, 5]
++
++
++def test_describer_reports_when_the_model_is_unavailable() -> None:
++    def model(prompt: str) -> str:
++        raise ModelUnavailableError("down")
++
++    describer = LlmEvidenceDescriber(model)
++
++    assert describer.describe("X", [evidence_item(1)]) == {}
++    assert describer.mode == "record text (language model unavailable)"
++
++
++def test_report_uses_model_descriptions_and_keeps_record_text() -> None:
++    def model(prompt: str) -> str:
++        if "one plain-English sentence" in prompt:
++            return "[1] A plain description of the first record."
++        raise ModelUnavailableError("narrative falls back")
++
++    narrative_writer, describer = writers_from_env(model)
++    investigation = records_investigation(
++        {"id": "example", "name": "Example Motors", "industry": "Automotive"},
++        [raw_event("e1", "fcc", "2026-08-01"), raw_event("e2", "nhtsa", "2026-09-01")],
++        source_labels={"fcc": "FCC", "nhtsa": "NHTSA"},
++        now=NOW,
++    )
++    result = build_report(investigation, writer=narrative_writer, describer=describer, generated_at=NOW)
++
++    first, second = result["evidence"]
++    assert first["description"] == "A plain description of the first record."
++    assert first["descriptionSource"] == "language model"
++    assert first["about"] != first["description"]
++    assert second["description"] == second["about"]
++    assert second["descriptionSource"] == "record text"
++    assert result["descriptionMode"] == "language model"
++    assert result["narrativeMode"] == "rules (language model fallback)"
++
++
++def test_report_without_a_model_describes_records_by_their_text() -> None:
++    narrative_writer, describer = RuleNarrativeWriter(), RecordTextDescriber()
++    investigation = records_investigation(
++        {"id": "example", "name": "Example Motors", "industry": "Automotive"},
++        [raw_event("e1", "fcc", "2026-08-01")],
++        source_labels={"fcc": "FCC"},
++        now=NOW,
++    )
++    result = build_report(investigation, writer=narrative_writer, describer=describer, generated_at=NOW)
+ 
+-    assert callable(complete_from_env({"ANTHROPIC_API_KEY": "test-key"}))
++    assert result["evidence"][0]["description"] == result["evidence"][0]["about"]
++    assert result["descriptionMode"] == "record text"
+diff --git a/packages/reporting/tests/test_report.py b/packages/reporting/tests/test_report.py
+index 0f02a19..d5f8afb 100644
+--- a/packages/reporting/tests/test_report.py
++++ b/packages/reporting/tests/test_report.py
+@@ -270,7 +270,7 @@ def test_markdown_export_lists_outlook_scoring_and_every_record() -> None:
+     assert "- **Estimated likelihood:** Moderate chance" in markdown
+     assert "- **Activity trend:** Rising." in markdown
+     assert "| How close together | 80/100 | 14 days apart |" in markdown
+-    assert "| 1 | 2026-05-01 00:00 UTC | 2026-08-30 01:00 UTC | Label global_certificate_transparency | A routine certificate renewal | Excluded as routine |" in markdown
++    assert "| 1 | 2026-05-01 00:00 UTC | 2026-08-30 01:00 UTC | Label global_certificate_transparency | A routine certificate renewal | A routine certificate renewal | Excluded as routine |" in markdown
+     assert "4. <https://example.gov/e3>" in markdown
+     assert markdown.count(DISCLAIMER) == 2
+ 
+diff --git a/requirements.txt b/requirements.txt
+index 2ad992c..ded4e17 100644
+--- a/requirements.txt
++++ b/requirements.txt
+@@ -2,4 +2,3 @@ fastapi>=0.116,<0.117
+ uvicorn>=0.35,<1
+ requests>=2.32,<3
+ tzdata>=2025.2; sys_platform == "win32"
+-anthropic>=1.11,<2
+diff --git a/scripts/check_llm.py b/scripts/check_llm.py
+new file mode 100644
+index 0000000..6310b75
+--- /dev/null
++++ b/scripts/check_llm.py
+@@ -0,0 +1,37 @@
++"""Check that SignalMap can reach the local Qwen model, using the same settings as the API."""
++
++from __future__ import annotations
++
++import os
++import sys
++import time
++
++from packages.reporting.reporting.llm import (
++    DEFAULT_BASE_URL,
++    DEFAULT_MODEL,
++    complete_from_env,
++)
++
++
++def main() -> int:
++    base_url = os.environ.get("SIGNALMAP_LLM_BASE_URL") or DEFAULT_BASE_URL
++    model = os.environ.get("SIGNALMAP_LLM_MODEL") or DEFAULT_MODEL
++    print(f"Server: {base_url}")
++    print(f"Model:  {model}")
++    complete = complete_from_env()
++    if complete is None:
++        print("SIGNALMAP_LLM is off, so reports use the fixed-rule text. Unset it to use the model.")
++        return 1
++    started = time.monotonic()
++    try:
++        answer = complete("Describe this public record in one sentence: [1] source: FCC equipment authorization; title: Radio module grant.")
++    except Exception as error:  # noqa: BLE001 - show any failure to the person running the check
++        print(f"FAILED: {error}")
++        print("Is Ollama running, and has the model been pulled? Try: ollama pull " + model)
++        return 1
++    print(f"OK in {time.monotonic() - started:.1f}s: {answer}")
++    return 0
++
++
++if __name__ == "__main__":
++    sys.exit(main())

@@ -1,0 +1,694 @@
+﻿This is the baseline BEFORE Week 8 tuning.
+
+Noise Filter Evaluation
+-----------------------
+Filter version: v2
+Corpus: labelled_ct_200.json
+Records: 200
+TP: 16
+FP: 112
+TN: 72
+FN: 0
+
+Precision: 0.125000
+Recall: 1.000000
+Accuracy: 0.440000
+
+False Positives
+---------------
+obsId: ct:figma:2088316855
+hostname: config.figma.com
+expectedKept: False
+predictedKept: True
+filterReasons: []
+
+obsId: ct:figma:16719230102
+hostname: config.figma.com
+expectedKept: False
+predictedKept: True
+filterReasons: []
+
+obsId: ct:figma:24372469262
+hostname: internal-figmate-store.figma.com
+expectedKept: False
+predictedKept: True
+filterReasons: []
+
+obsId: ct:figma:5928055928
+hostname: events.figma.com
+expectedKept: False
+predictedKept: True
+filterReasons: []
+
+obsId: ct:figma:23387882835
+hostname: psxid.figma.com
+expectedKept: False
+predictedKept: True
+filterReasons: []
+
+obsId: ct:figma:7136485949
+hostname: forms.figma.com
+expectedKept: False
+predictedKept: True
+filterReasons: []
+
+obsId: ct:figma:4556547371
+hostname: friends.figma.com
+expectedKept: False
+predictedKept: True
+filterReasons: []
+
+obsId: ct:figma:27737672921
+hostname: info.figma.com
+expectedKept: False
+predictedKept: True
+filterReasons: []
+
+obsId: ct:figma:6511205774
+hostname: store-uk.figma.com
+expectedKept: False
+predictedKept: True
+filterReasons: []
+
+obsId: ct:figma:12293850241
+hostname: status.figma.com
+expectedKept: False
+predictedKept: True
+filterReasons: []
+
+obsId: ct:figma:25238184538
+hostname: store.figma.com
+expectedKept: False
+predictedKept: True
+filterReasons: []
+
+obsId: ct:figma:16182717193
+hostname: go.figma.com
+expectedKept: False
+predictedKept: True
+filterReasons: []
+
+obsId: ct:figma:8407981898
+hostname: store-eu.figma.com
+expectedKept: False
+predictedKept: True
+filterReasons: []
+
+obsId: ct:figma:8617477802
+hostname: status.figma.com
+expectedKept: False
+predictedKept: True
+filterReasons: []
+
+obsId: ct:figma:17923249696
+hostname: consent.figma.com
+expectedKept: False
+predictedKept: True
+filterReasons: []
+
+obsId: ct:figma:6136635609
+hostname: store-ca.figma.com
+expectedKept: False
+predictedKept: True
+filterReasons: []
+
+obsId: ct:figma:27479677774
+hostname: s3-figma-hubfile-images-production.cf.figma.com
+expectedKept: False
+predictedKept: True
+filterReasons: []
+
+obsId: ct:figma:13623257706
+hostname: status.figma.com
+expectedKept: False
+predictedKept: True
+filterReasons: []
+
+obsId: ct:figma:27291149880
+hostname: content.weave.figma.com
+expectedKept: False
+predictedKept: True
+filterReasons: []
+
+obsId: ct:figma:4350180519
+hostname: config.figma.com
+expectedKept: False
+predictedKept: True
+filterReasons: []
+
+obsId: ct:figma:3227005037
+hostname: config.figma.com
+expectedKept: False
+predictedKept: True
+filterReasons: []
+
+obsId: ct:figma:7290084023
+hostname: status.figma.com
+expectedKept: False
+predictedKept: True
+filterReasons: []
+
+obsId: ct:figma:26704425700
+hostname: brand.figma.com
+expectedKept: False
+predictedKept: True
+filterReasons: []
+
+obsId: ct:figma:12302067175
+hostname: forms.figma.com
+expectedKept: False
+predictedKept: True
+filterReasons: []
+
+obsId: ct:figma:17143547887
+hostname: status.figma.com
+expectedKept: False
+predictedKept: True
+filterReasons: []
+
+obsId: ct:figma:5634482032
+hostname: forms.figma.com
+expectedKept: False
+predictedKept: True
+filterReasons: []
+
+obsId: ct:figma:26726945028
+hostname: internal-figmate-store.figma.com
+expectedKept: False
+predictedKept: True
+filterReasons: []
+
+obsId: ct:figma:27342013878
+hostname: friends.figma.com
+expectedKept: False
+predictedKept: True
+filterReasons: []
+
+obsId: ct:figma:823146901
+hostname: status.figma.com
+expectedKept: False
+predictedKept: True
+filterReasons: []
+
+obsId: ct:figma:27396261087
+hostname: psxid.figma.com
+expectedKept: False
+predictedKept: True
+filterReasons: []
+
+obsId: ct:figma:16093913754
+hostname: go.figma.com
+expectedKept: False
+predictedKept: True
+filterReasons: []
+
+obsId: ct:figma:27555618781
+hostname: status.figma.com
+expectedKept: False
+predictedKept: True
+filterReasons: []
+
+obsId: ct:figma:26859963048
+hostname: schema.figma.com
+expectedKept: False
+predictedKept: True
+filterReasons: []
+
+obsId: ct:figma:5588481948
+hostname: brand.figma.com
+expectedKept: False
+predictedKept: True
+filterReasons: []
+
+obsId: ct:figma:20334175142
+hostname: explore.figma.com
+expectedKept: False
+predictedKept: True
+filterReasons: []
+
+obsId: ct:figma:22878900261
+hostname: internal-figmate-store.figma.com
+expectedKept: False
+predictedKept: True
+filterReasons: []
+
+obsId: ct:figma:2793504570
+hostname: go.figma.com
+expectedKept: False
+predictedKept: True
+filterReasons: []
+
+obsId: ct:figma:7931899560
+hostname: hello.figma.com
+expectedKept: False
+predictedKept: True
+filterReasons: []
+
+obsId: ct:figma:8149099931
+hostname: store-ca.figma.com
+expectedKept: False
+predictedKept: True
+filterReasons: []
+
+obsId: ct:figma:27479647322
+hostname: s3-figma-hubfile-images-production.cf.figma.com
+expectedKept: False
+predictedKept: True
+filterReasons: []
+
+obsId: ct:figma:21489358659
+hostname: internal-figmate-store.figma.com
+expectedKept: False
+predictedKept: True
+filterReasons: []
+
+obsId: ct:notion:27766777170
+hostname: identity.notion.com
+expectedKept: False
+predictedKept: True
+filterReasons: []
+
+obsId: ct:notion:28815664559
+hostname: trustcenter.notion.com
+expectedKept: False
+predictedKept: True
+filterReasons: []
+
+obsId: ct:notion:27508854037
+hostname: stg.notion.com
+expectedKept: False
+predictedKept: True
+filterReasons: []
+
+obsId: ct:notion:27766230296
+hostname: identity.notion.com
+expectedKept: False
+predictedKept: True
+filterReasons: []
+
+obsId: ct:notion:19477994796
+hostname: info.notion.com
+expectedKept: False
+predictedKept: True
+filterReasons: []
+
+obsId: ct:notion:18320344801
+hostname: hello.notion.com
+expectedKept: False
+predictedKept: True
+filterReasons: []
+
+obsId: ct:notion:26342520106
+hostname: next.dev.notion.com
+expectedKept: False
+predictedKept: True
+filterReasons: []
+
+obsId: ct:notion:15741849176
+hostname: developers.notion.com
+expectedKept: False
+predictedKept: True
+filterReasons: []
+
+obsId: ct:notion:23289354206
+hostname: em.notion.com
+expectedKept: False
+predictedKept: True
+filterReasons: []
+
+obsId: ct:notion:28508427851
+hostname: labs.dev.notion.com
+expectedKept: False
+predictedKept: True
+filterReasons: []
+
+obsId: ct:notion:27792751676
+hostname: eu-central-1.clients.poi.infra-prod.notion.com
+expectedKept: False
+predictedKept: True
+filterReasons: []
+
+obsId: ct:notion:14111220968
+hostname: www.notion.com
+expectedKept: False
+predictedKept: True
+filterReasons: []
+
+obsId: ct:notion:23457109455
+hostname: info.notion.com
+expectedKept: False
+predictedKept: True
+filterReasons: []
+
+obsId: ct:notion:19718100658
+hostname: events.notion.com
+expectedKept: False
+predictedKept: True
+filterReasons: []
+
+obsId: ct:notion:25805030479
+hostname: stg.notion.com
+expectedKept: False
+predictedKept: True
+filterReasons: []
+
+obsId: ct:notion:23365804695
+hostname: dev.notion.com
+expectedKept: False
+predictedKept: True
+filterReasons: []
+
+obsId: ct:notion:25920252778
+hostname: global.imgproxy.infra-stg.notion.com
+expectedKept: False
+predictedKept: True
+filterReasons: []
+
+obsId: ct:notion:26214580060
+hostname: identity.notion.com
+expectedKept: False
+predictedKept: True
+filterReasons: []
+
+obsId: ct:notion:27766795846
+hostname: identity.notion.com
+expectedKept: False
+predictedKept: True
+filterReasons: []
+
+obsId: ct:notion:7905052737
+hostname: em.notion.com
+expectedKept: False
+predictedKept: True
+filterReasons: []
+
+obsId: ct:notion:18506500214
+hostname: mcp.notion.com
+expectedKept: False
+predictedKept: True
+filterReasons: []
+
+obsId: ct:notion:23688711309
+hostname: mcp.notion.com
+expectedKept: False
+predictedKept: True
+filterReasons: []
+
+obsId: ct:notion:27498170003
+hostname: info.notion.com
+expectedKept: False
+predictedKept: True
+filterReasons: []
+
+obsId: ct:shopify:1640735350
+hostname: classifieds.shopify.com
+expectedKept: False
+predictedKept: True
+filterReasons: []
+
+obsId: ct:shopify:354999065
+hostname: mobile.shopify.com
+expectedKept: False
+predictedKept: True
+filterReasons: []
+
+obsId: ct:shopify:1333062303
+hostname: newsroom.shopify.com
+expectedKept: False
+predictedKept: True
+filterReasons: []
+
+obsId: ct:shopify:1626684672
+hostname: upcoming7.shopify.com
+expectedKept: False
+predictedKept: True
+filterReasons: []
+
+obsId: ct:shopify:1517482515
+hostname: slapshot.shopify.com
+expectedKept: False
+predictedKept: True
+filterReasons: []
+
+obsId: ct:shopify:1700207226
+hostname: press.shopify.com
+expectedKept: False
+predictedKept: True
+filterReasons: []
+
+obsId: ct:shopify:1906970466
+hostname: vision.shopify.com
+expectedKept: False
+predictedKept: True
+filterReasons: []
+
+obsId: ct:shopify:1769435506
+hostname: polaris-storybook.shopify.com
+expectedKept: False
+predictedKept: True
+filterReasons: []
+
+obsId: ct:shopify:1876008337
+hostname: discover.data.shopify.com
+expectedKept: False
+predictedKept: True
+filterReasons: []
+
+obsId: ct:shopify:1132110688
+hostname: shopify.com
+expectedKept: False
+predictedKept: True
+filterReasons: []
+
+obsId: ct:shopify:321353357
+hostname: community-stage.shopify.com
+expectedKept: False
+predictedKept: True
+filterReasons: []
+
+obsId: ct:shopify:344586498
+hostname: help.shopify.com
+expectedKept: False
+predictedKept: True
+filterReasons: []
+
+obsId: ct:shopify:1803021700
+hostname: upcoming11.shopify.com
+expectedKept: False
+predictedKept: True
+filterReasons: []
+
+obsId: ct:shopify:1345696705
+hostname: upcoming12.shopify.com
+expectedKept: False
+predictedKept: True
+filterReasons: []
+
+obsId: ct:shopify:1901617264
+hostname: events.shopify.com
+expectedKept: False
+predictedKept: True
+filterReasons: []
+
+obsId: ct:shopify:1935115673
+hostname: hi.shopify.com
+expectedKept: False
+predictedKept: True
+filterReasons: []
+
+obsId: ct:shopify:1906268772
+hostname: in.shopify.com
+expectedKept: False
+predictedKept: True
+filterReasons: []
+
+obsId: ct:shopify:1868126180
+hostname: sourcing.shopify.com
+expectedKept: False
+predictedKept: True
+filterReasons: []
+
+obsId: ct:shopify:1906959802
+hostname: careers.shopify.com
+expectedKept: False
+predictedKept: True
+filterReasons: []
+
+obsId: ct:shopify:1925294627
+hostname: partner.shopify.com
+expectedKept: False
+predictedKept: True
+filterReasons: []
+
+obsId: ct:shopify:1752021767
+hostname: facebook.shopify.com
+expectedKept: False
+predictedKept: True
+filterReasons: []
+
+obsId: ct:shopify:1673774840
+hostname: apps.shopify.com
+expectedKept: False
+predictedKept: True
+filterReasons: []
+
+obsId: ct:shopify:1803014102
+hostname: shopify.com
+expectedKept: False
+predictedKept: True
+filterReasons: []
+
+obsId: ct:shopify:773494619
+hostname: unicorn.shopify.com
+expectedKept: False
+predictedKept: True
+filterReasons: []
+
+obsId: ct:shopify:1876890694
+hostname: merchant-feedback.shopify.com
+expectedKept: False
+predictedKept: True
+filterReasons: []
+
+obsId: ct:shopify:1803018648
+hostname: upcoming10.shopify.com
+expectedKept: False
+predictedKept: True
+filterReasons: []
+
+obsId: ct:shopify:1479749768
+hostname: apps.shopify.com
+expectedKept: False
+predictedKept: True
+filterReasons: []
+
+obsId: ct:shopify:1927017392
+hostname: tableau.data.shopify.com
+expectedKept: False
+predictedKept: True
+filterReasons: []
+
+obsId: ct:shopify:344606179
+hostname: docs.shopify.com
+expectedKept: False
+predictedKept: True
+filterReasons: []
+
+obsId: ct:shopify:446810815
+hostname: developers.shopify.com
+expectedKept: False
+predictedKept: True
+filterReasons: []
+
+obsId: ct:shopify:1515757812
+hostname: v.shopify.com
+expectedKept: False
+predictedKept: True
+filterReasons: []
+
+obsId: ct:shopify:1335571990
+hostname: win.shopify.com
+expectedKept: False
+predictedKept: True
+filterReasons: []
+
+obsId: ct:shopify:1903707023
+hostname: experiments.shopify.com
+expectedKept: False
+predictedKept: True
+filterReasons: []
+
+obsId: ct:shopify:1232773098
+hostname: accounts.shopify.com
+expectedKept: False
+predictedKept: True
+filterReasons: []
+
+obsId: ct:shopify:318766707
+hostname: community-stage.shopify.com
+expectedKept: False
+predictedKept: True
+filterReasons: []
+
+obsId: ct:shopify:492630624
+hostname: mobile.shopify.com
+expectedKept: False
+predictedKept: True
+filterReasons: []
+
+obsId: ct:shopify:804025332
+hostname: tim-exclusive.shopify.com
+expectedKept: False
+predictedKept: True
+filterReasons: []
+
+obsId: ct:shopify:344807840
+hostname: unitestore.shopify.com
+expectedKept: False
+predictedKept: True
+filterReasons: []
+
+obsId: ct:shopify:1950977053
+hostname: upcoming3.shopify.com
+expectedKept: False
+predictedKept: True
+filterReasons: []
+
+obsId: ct:shopify:910058098
+hostname: supportapp.shopify.com
+expectedKept: False
+predictedKept: True
+filterReasons: []
+
+obsId: ct:shopify:12145165
+hostname: k.ssl.shopify.com
+expectedKept: False
+predictedKept: True
+filterReasons: []
+
+obsId: ct:shopify:1803021647
+hostname: upcoming17.shopify.com
+expectedKept: False
+predictedKept: True
+filterReasons: []
+
+obsId: ct:shopify:1188010327
+hostname: presto.data.shopify.com
+expectedKept: False
+predictedKept: True
+filterReasons: []
+
+obsId: ct:shopify:1328609237
+hostname: upcoming2.shopify.com
+expectedKept: False
+predictedKept: True
+filterReasons: []
+
+obsId: ct:shopify:1081084586
+hostname: crafted.shopify.com
+expectedKept: False
+predictedKept: True
+filterReasons: []
+
+obsId: ct:shopify:1219954154
+hostname: ux.shopify.com
+expectedKept: False
+predictedKept: True
+filterReasons: []
+
+obsId: ct:shopify:1206845413
+hostname: merch.shopify.com
+expectedKept: False
+predictedKept: True
+filterReasons: []
+
+obsId: ct:shopify:1640489571
+hostname: polaris.shopify.com
+expectedKept: False
+predictedKept: True
+filterReasons: []
+
+
+False Negatives
+---------------
+None

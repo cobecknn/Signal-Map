@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "companies": [
+    {
+      "profileId": "profile-example",
+      "legalName": "Example Systems Pty Ltd",
+      "entityRef": "au-acn:123456789",
+      "aliases": ["Example Systems"],
+      "domains": ["example.com"],
+      "githubOrgs": ["example-systems"],
+      "careers": [
+        {"provider": "greenhouse", "site": "example-systems"}
+      ],
+      "rdapDomains": ["example.com"],
+      "companiesHouseName": null,
+      "secCik": null
+    }
+  ]
+}

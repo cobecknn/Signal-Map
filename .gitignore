@@ -1,0 +1,42 @@
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+*.egg-info/
+*.sqlite
+*.sqlite3
+data/
+config/targets.local.json
+# Written by the API next to the evidence database
+signalmap-graph.json
+signalmap-companies.json
+*-graph.json
+*-forecasts.json
+*-coverage.json
+*-companies.json
+
+# Node / Next.js
+node_modules/
+.next/
+dist/
+*.tsbuildinfo
+
+# Env & secrets — never commit these
+.env
+.env.*
+*.pem
+*.key
+
+# macOS
+.DS_Store
+
+# Local reference material (course PDFs etc.)
+reference/
+
+.cache/
+
+#editor specific
+.vscode/
+.idea/*

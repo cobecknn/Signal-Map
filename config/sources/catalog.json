@@ -1,0 +1,265 @@
+{
+  "version": 1,
+  "checkedAt": "2026-08-19",
+  "sources": [
+    {
+      "id": "global_certificate_transparency", "name": "Certificate Transparency logs", "family": "certificate_transparency", "jurisdiction": "Global", "authority": "Public certificate log operators", "trigger": "issue a publicly trusted web certificate", "obligationClass": "technical_precondition", "timeClass": "precondition", "status": "verified", "tier": "A", "preactivityEligible": true,
+      "coverage": {"breadth": "near_universal", "knownGaps": ["Private trust systems and local certificates are not covered"]},
+      "access": {"public": true, "method": "api", "format": "JSON", "authentication": "none", "docsUrl": "https://certificate.transparency.dev/logs/", "termsUrl": "https://googlechrome.github.io/CertificateTransparency/ct_policy.html", "cadence": "minutes", "reuseNotes": "Cache only certificate facts needed for company monitoring"},
+      "evidence": {"obligationUrls": ["https://googlechrome.github.io/CertificateTransparency/ct_policy.html"], "accessUrls": ["https://certificate.transparency.dev/logs/"], "checkedAt": "2026-08-19"},
+      "limits": ["A certificate proves issuance, not a launch or active service"], "score": {"compulsion": 2, "preactivity": 3, "breadth": 3, "publicAccess": 3, "entitySpecificity": 1, "signalRichness": 2, "timeliness": 3, "total": 17}, "absenceMeaning": "not_interpretable", "independenceGroup": "internet_certificate"
+    },
+    {
+      "id": "us_fcc_experimental", "name": "FCC experimental licensing records", "family": "experimental_wireless_filing", "jurisdiction": "US", "authority": "Federal Communications Commission", "trigger": "seek authority for covered experimental radio operation", "obligationClass": "statutory_precondition", "timeClass": "precondition", "status": "verified", "tier": "B", "preactivityEligible": true,
+      "coverage": {"breadth": "niche", "knownGaps": ["Confidential treatment and non-US activity are not covered", "A filing does not prove a commercial product"]},
+      "access": {"public": true, "method": "html", "format": "Public filing records", "authentication": "none", "docsUrl": "https://www.fcc.gov/engineering-technology/experimental-licensing-branch", "termsUrl": "https://www.fcc.gov/website-policies-notices", "cadence": "daily", "reuseNotes": "Retain public filing metadata and link to the agency record"},
+      "evidence": {"obligationUrls": ["https://www.fcc.gov/engineering-technology/experimental-licensing-branch"], "accessUrls": ["https://apps.fcc.gov/oetcf/els/"], "checkedAt": "2026-08-26"},
+      "limits": ["Experimental authority can cover research unrelated to a commercial launch"], "score": {"compulsion": 3, "preactivity": 3, "breadth": 1, "publicAccess": 3, "entitySpecificity": 2, "signalRichness": 3, "timeliness": 2, "total": 17}, "absenceMeaning": "not_interpretable", "independenceGroup": "wireless_regulator"
+    },
+    {
+      "id": "us_nhtsa_vpic", "name": "NHTSA manufacturer and vehicle information", "family": "vehicle_information", "jurisdiction": "US", "authority": "National Highway Traffic Safety Administration", "trigger": "submit covered manufacturer or vehicle information", "obligationClass": "statutory_precondition", "timeClass": "precondition", "status": "verified", "tier": "B", "preactivityEligible": true,
+      "coverage": {"breadth": "one_sector", "knownGaps": ["Only useful for covered US automotive activity", "Record timing varies by dataset"]},
+      "access": {"public": true, "method": "api", "format": "JSON", "authentication": "none", "docsUrl": "https://vpic.nhtsa.dot.gov/api/", "termsUrl": "https://www.nhtsa.gov/about-nhtsa/website-policies", "cadence": "varies", "reuseNotes": "Cache only manufacturer and vehicle fields needed for company monitoring"},
+      "evidence": {"obligationUrls": ["https://www.nhtsa.gov/vehicle-manufacturers"], "accessUrls": ["https://vpic.nhtsa.dot.gov/api/"], "checkedAt": "2026-08-26"},
+      "limits": ["A new vehicle field does not establish a launch date or final product specification"], "score": {"compulsion": 3, "preactivity": 3, "breadth": 1, "publicAccess": 3, "entitySpecificity": 2, "signalRichness": 3, "timeliness": 2, "total": 17}, "absenceMeaning": "not_interpretable", "independenceGroup": "vehicle_regulator"
+    },
+    {
+      "id": "global_domain_rdap", "name": "Domain RDAP and zone data", "family": "domain_rdap_dns", "jurisdiction": "Global", "authority": "ICANN, IANA and domain registries", "trigger": "register or delegate a public domain", "obligationClass": "automatic_operational_trace", "timeClass": "simultaneous_or_unknown", "status": "verified", "tier": "B", "preactivityEligible": false,
+      "coverage": {"breadth": "near_universal", "knownGaps": ["Ownership can be hidden", "Zone access varies by registry"]},
+      "access": {"public": true, "method": "api", "format": "RDAP JSON", "authentication": "none", "docsUrl": "https://www.icann.org/rdap", "termsUrl": "https://www.icann.org/resources/pages/registration-data-policy-2024-02-21-en", "cadence": "daily", "reuseNotes": "Do not store private contact fields"},
+      "evidence": {"obligationUrls": ["https://www.icann.org/resources/pages/registration-data-policy-2024-02-21-en"], "accessUrls": ["https://data.iana.org/rdap/dns.json"], "checkedAt": "2026-08-19"},
+      "limits": ["A domain cannot be assigned to a company without separate evidence"], "score": {"compulsion": 2, "preactivity": 1, "breadth": 3, "publicAccess": 3, "entitySpecificity": 1, "signalRichness": 2, "timeliness": 3, "total": 15}, "absenceMeaning": "not_interpretable", "independenceGroup": "internet_domain"
+    },
+    {
+      "id": "global_rir_rdap", "name": "Internet number resource registries", "family": "internet_number_resources", "jurisdiction": "Global", "authority": "Regional Internet Registries", "trigger": "receive or transfer public IP address or ASN resources", "obligationClass": "contractual_precondition", "timeClass": "precondition", "status": "verified", "tier": "B", "preactivityEligible": true,
+      "coverage": {"breadth": "cross_industry_conditional", "knownGaps": ["Cloud customers usually do not hold their own number resources"]},
+      "access": {"public": true, "method": "api", "format": "RDAP JSON", "authentication": "none", "docsUrl": "https://www.arin.net/resources/registry/whois/rdap/", "termsUrl": "https://www.arin.net/resources/registry/whois/tou/", "cadence": "daily", "reuseNotes": "Follow the terms of the responsible regional registry"},
+      "evidence": {"obligationUrls": ["https://www.arin.net/resources/registry/"], "accessUrls": ["https://www.arin.net/resources/registry/whois/rdap/"], "checkedAt": "2026-08-19"},
+      "limits": ["Useful mainly for companies that operate their own networks"], "score": {"compulsion": 2, "preactivity": 2, "breadth": 2, "publicAccess": 3, "entitySpecificity": 2, "signalRichness": 2, "timeliness": 2, "total": 15}, "absenceMeaning": "not_interpretable", "independenceGroup": "internet_numbers"
+    },
+    {
+      "id": "uk_companies_house", "name": "Companies House register", "family": "company_register", "jurisdiction": "GB", "authority": "Companies House", "trigger": "form or update a registered company", "obligationClass": "statutory_precondition", "timeClass": "precondition", "status": "verified", "tier": "A", "preactivityEligible": true,
+      "coverage": {"breadth": "near_universal", "knownGaps": ["Registration does not prove that trading started"]},
+      "access": {"public": true, "method": "api", "format": "JSON", "authentication": "free_key", "docsUrl": "https://developer.company-information.service.gov.uk/", "termsUrl": "https://www.gov.uk/government/publications/companies-house-accreditation-to-use-our-data/companies-house-data-products", "cadence": "daily", "reuseNotes": "A free key is needed for the API"},
+      "evidence": {"obligationUrls": ["https://www.gov.uk/limited-company-formation/register-your-company"], "accessUrls": ["https://developer.company-information.service.gov.uk/"], "checkedAt": "2026-08-19"},
+      "limits": ["A new company does not reveal its product or launch date"], "score": {"compulsion": 3, "preactivity": 3, "breadth": 3, "publicAccess": 3, "entitySpecificity": 3, "signalRichness": 2, "timeliness": 2, "total": 19}, "absenceMeaning": "limited", "independenceGroup": "legal_identity"
+    },
+    {
+      "id": "au_asic_business_names", "name": "ASIC business names register", "family": "business_name_register", "jurisdiction": "AU", "authority": "Australian Securities and Investments Commission", "trigger": "trade under a name that is not the legal entity name", "obligationClass": "statutory_precondition", "timeClass": "precondition", "status": "researched", "tier": "A", "preactivityEligible": true,
+      "coverage": {"breadth": "near_universal", "knownGaps": ["Legal-name and exempt cases do not need a business name"]},
+      "access": {"public": true, "method": "bulk", "format": "CSV", "authentication": "none", "docsUrl": "https://asic.gov.au/online-services/search-asic-s-registers/business-names/", "termsUrl": "https://asic.gov.au/about-asic/copyright-and-linking-to-asic-information/", "cadence": "weekly", "reuseNotes": "Use the public register and licensed data products only"},
+      "evidence": {"obligationUrls": ["https://asic.gov.au/for-business/registering-a-business-name/before-you-register-a-business-name/"], "accessUrls": ["https://asic.gov.au/online-services/search-asic-s-registers/business-names/"], "checkedAt": "2026-08-19"},
+      "limits": ["A name is a brand clue, not proof of a product"], "score": {"compulsion": 3, "preactivity": 3, "breadth": 3, "publicAccess": 2, "entitySpecificity": 3, "signalRichness": 2, "timeliness": 2, "total": 18}, "absenceMeaning": "limited", "independenceGroup": "legal_identity"
+    },
+    {
+      "id": "global_gleif_lei", "name": "GLEIF LEI data", "family": "cross_market_entity_identifier", "jurisdiction": "Global", "authority": "Global Legal Entity Identifier Foundation", "trigger": "take part in a covered regulated financial transaction", "obligationClass": "contractual_precondition", "timeClass": "precondition", "status": "verified", "tier": "B", "preactivityEligible": true,
+      "coverage": {"breadth": "cross_industry_conditional", "knownGaps": ["Only covered market activity needs an LEI"]},
+      "access": {"public": true, "method": "api", "format": "JSON", "authentication": "none", "docsUrl": "https://www.gleif.org/en/lei-data/gleif-api", "termsUrl": "https://www.gleif.org/en/lei-data/access-and-use-lei-data", "cadence": "daily", "reuseNotes": "LEI data is open for reuse with source credit"},
+      "evidence": {"obligationUrls": ["https://www.gleif.org/en/about-lei/regulatory-use-of-the-lei"], "accessUrls": ["https://www.gleif.org/en/lei-data/gleif-api"], "checkedAt": "2026-08-19"},
+      "limits": ["An LEI often confirms identity rather than a new project"], "score": {"compulsion": 2, "preactivity": 3, "breadth": 2, "publicAccess": 3, "entitySpecificity": 3, "signalRichness": 1, "timeliness": 2, "total": 16}, "absenceMeaning": "not_interpretable", "independenceGroup": "legal_identity"
+    },
+    {
+      "id": "uk_gazette_notices", "name": "The Gazette notices", "family": "official_gazette", "jurisdiction": "GB", "authority": "The Stationery Office", "trigger": "publish a statutory or official notice", "obligationClass": "regulatory_predecision_publication", "timeClass": "predecision", "status": "verified", "tier": "A", "preactivityEligible": true,
+      "coverage": {"breadth": "cross_industry_conditional", "knownGaps": ["Notice types have different legal meaning"]},
+      "access": {"public": true, "method": "api", "format": "JSON and RDF", "authentication": "none", "docsUrl": "https://www.thegazette.co.uk/data", "termsUrl": "https://www.thegazette.co.uk/terms-and-conditions", "cadence": "daily", "reuseNotes": "Free endpoints and paid data products must not be mixed"},
+      "evidence": {"obligationUrls": ["https://www.thegazette.co.uk/about"], "accessUrls": ["https://www.thegazette.co.uk/data"], "checkedAt": "2026-08-19"},
+      "limits": ["The notice type must be checked before it is called an early signal"], "score": {"compulsion": 3, "preactivity": 2, "breadth": 2, "publicAccess": 2, "entitySpecificity": 2, "signalRichness": 3, "timeliness": 2, "total": 16}, "absenceMeaning": "not_interpretable", "independenceGroup": "official_notice"
+    },
+    {
+      "id": "us_federal_register", "name": "Federal Register API", "family": "regulatory_docket", "jurisdiction": "US", "authority": "Office of the Federal Register", "trigger": "publish a federal notice, application or proposed decision", "obligationClass": "regulatory_predecision_publication", "timeClass": "predecision", "status": "verified", "tier": "A", "preactivityEligible": true,
+      "coverage": {"breadth": "cross_industry_conditional", "knownGaps": ["General rulemaking creates noise", "Public comments are not company facts"]},
+      "access": {"public": true, "method": "api", "format": "JSON", "authentication": "none", "docsUrl": "https://www.federalregister.gov/developers/documentation/api/v1", "termsUrl": "https://www.federalregister.gov/policy/legal-status", "cadence": "daily", "reuseNotes": "Use official document links and keep the issuing agency"},
+      "evidence": {"obligationUrls": ["https://www.federalregister.gov/reader-aids/office-of-the-federal-register-announcements/2022/what-is-the-federal-register"], "accessUrls": ["https://www.federalregister.gov/developers/documentation/api/v1"], "checkedAt": "2026-08-19"},
+      "limits": ["Only named applications, requests and proposed decisions should become company events"], "score": {"compulsion": 3, "preactivity": 2, "breadth": 2, "publicAccess": 3, "entitySpecificity": 2, "signalRichness": 3, "timeliness": 3, "total": 18}, "absenceMeaning": "not_interpretable", "independenceGroup": "us_federal_notice"
+    },
+    {
+      "id": "au_austender_opportunities", "name": "AusTender opportunities", "family": "procurement_opportunity", "jurisdiction": "AU", "authority": "Australian Government Department of Finance", "trigger": "publish a covered approach to market or procurement plan", "obligationClass": "statutory_precondition", "timeClass": "precondition", "status": "verified", "tier": "A", "preactivityEligible": true,
+      "coverage": {"breadth": "cross_industry_conditional", "knownGaps": ["The RSS signal describes government buying intent but does not name a future supplier or always identify the buyer"]},
+      "access": {"public": true, "method": "feed", "format": "RSS XML", "authentication": "none", "docsUrl": "https://data.gov.au/data/dataset/latest-approaches-to-markets-listed-on-austender", "termsUrl": "https://creativecommons.org/licenses/by/3.0/au/", "cadence": "daily", "reuseNotes": "The Department of Finance lists the RSS resource under CC BY 3.0. Keep feed metadata and official links only"},
+      "evidence": {"obligationUrls": ["https://www.finance.gov.au/government/procurement/commonwealth-procurement-rules"], "accessUrls": ["https://data.gov.au/data/dataset/latest-approaches-to-markets-listed-on-austender", "https://www.tenders.gov.au/public_data/rss/rss.xml", "https://www.tenders.gov.au/robots.txt"], "checkedAt": "2026-08-19"},
+      "limits": ["Do not copy tender descriptions", "Do not guess the buyer or supplier before an award is published"], "score": {"compulsion": 3, "preactivity": 3, "breadth": 2, "publicAccess": 3, "entitySpecificity": 1, "signalRichness": 2, "timeliness": 3, "total": 17}, "absenceMeaning": "limited", "independenceGroup": "au_procurement"
+    },
+    {
+      "id": "eu_ted_direct_award", "name": "TED direct award notices", "family": "direct_award_prenotice", "jurisdiction": "EU", "authority": "Publications Office of the European Union", "trigger": "publish an intended direct award before signing", "obligationClass": "statutory_precondition", "timeClass": "preexecution", "status": "verified", "tier": "A", "preactivityEligible": true,
+      "coverage": {"breadth": "cross_industry_conditional", "knownGaps": ["Only covered procurement routes and thresholds appear"]},
+      "access": {"public": true, "method": "api", "format": "JSON and XML", "authentication": "none", "docsUrl": "https://docs.ted.europa.eu/api/latest/index.html", "termsUrl": "https://ted.europa.eu/en/legal-notice", "cadence": "daily", "reuseNotes": "Keep the notice type and buyer role"},
+      "evidence": {"obligationUrls": ["https://docs.ted.europa.eu/eforms/latest/index.html"], "accessUrls": ["https://docs.ted.europa.eu/api/latest/index.html"], "checkedAt": "2026-08-19"},
+      "limits": ["The notice may be corrected or withdrawn before signing"], "score": {"compulsion": 3, "preactivity": 3, "breadth": 2, "publicAccess": 3, "entitySpecificity": 3, "signalRichness": 3, "timeliness": 2, "total": 19}, "absenceMeaning": "limited", "independenceGroup": "eu_procurement"
+    },
+    {
+      "id": "us_grants_opportunities", "name": "Grants.gov opportunities", "family": "grant_opportunity", "jurisdiction": "US", "authority": "Grants.gov", "trigger": "publish a forecast or open federal grant opportunity", "obligationClass": "contractual_precondition", "timeClass": "predecision", "status": "researched", "tier": "B", "preactivityEligible": true,
+      "coverage": {"breadth": "cross_industry_conditional", "knownGaps": ["Usually shows government intent, not the future recipient"]},
+      "access": {"public": true, "method": "api", "format": "JSON", "authentication": "none", "docsUrl": "https://www.grants.gov/system-to-system", "termsUrl": "https://www.grants.gov/policies", "cadence": "daily", "reuseNotes": "Keep forecast and award dates separate"},
+      "evidence": {"obligationUrls": ["https://www.grants.gov/learn-grants/grant-policies"], "accessUrls": ["https://www.grants.gov/system-to-system"], "checkedAt": "2026-08-19"},
+      "limits": ["A forecast may change or never open"], "score": {"compulsion": 2, "preactivity": 2, "breadth": 2, "publicAccess": 3, "entitySpecificity": 1, "signalRichness": 3, "timeliness": 2, "total": 15}, "absenceMeaning": "not_interpretable", "independenceGroup": "us_grants"
+    },
+    {
+      "id": "au_nsw_online_da", "name": "NSW Online DA data", "family": "development_application", "jurisdiction": "AU-NSW", "authority": "NSW Department of Planning", "trigger": "lodge a development application", "obligationClass": "regulatory_predecision_publication", "timeClass": "predecision", "status": "verified", "tier": "A", "preactivityEligible": true,
+      "coverage": {"breadth": "cross_industry_conditional", "knownGaps": ["Some older council records are missing", "The public feed does not include the applicant name"]},
+      "access": {"public": true, "method": "api", "format": "JSON", "authentication": "none", "docsUrl": "https://www.planningportal.nsw.gov.au/opendata/dataset/online-da-data-api", "termsUrl": "https://www.planningportal.nsw.gov.au/copyright-and-disclaimer", "cadence": "daily", "reuseNotes": "Do not keep private owner or contact details"},
+      "evidence": {"obligationUrls": ["https://www.planningportal.nsw.gov.au/onlineDA"], "accessUrls": ["https://www.planningportal.nsw.gov.au/opendata/dataset/online-da-data-api"], "checkedAt": "2026-08-19"},
+      "limits": ["An application does not prove approval or construction", "Do not assign an application to a company without a separate public link"], "score": {"compulsion": 3, "preactivity": 3, "breadth": 2, "publicAccess": 3, "entitySpecificity": 1, "signalRichness": 3, "timeliness": 2, "total": 17}, "absenceMeaning": "limited", "independenceGroup": "au_nsw_planning"
+    },
+    {
+      "id": "au_epbc_referrals", "name": "EPBC referrals", "family": "environmental_review", "jurisdiction": "AU", "authority": "Australian Government environment department", "trigger": "refer a proposed action that may need federal environment approval", "obligationClass": "regulatory_predecision_publication", "timeClass": "predecision", "status": "verified", "tier": "A", "preactivityEligible": true,
+      "coverage": {"breadth": "cross_industry_conditional", "knownGaps": ["Only actions that may affect protected matters are covered"]},
+      "access": {"public": true, "method": "html", "format": "HTML and documents", "authentication": "none", "docsUrl": "https://epbcpublicportal.environment.gov.au/", "termsUrl": "https://www.dcceew.gov.au/about/copyright", "cadence": "daily", "reuseNotes": "Store public project facts and source links, not personal contact details"},
+      "evidence": {"obligationUrls": ["https://www.dcceew.gov.au/environment/epbc/approvals"], "accessUrls": ["https://epbcpublicportal.environment.gov.au/"], "checkedAt": "2026-08-19"},
+      "limits": ["A referral is a proposal and may not need approval"], "score": {"compulsion": 3, "preactivity": 3, "breadth": 2, "publicAccess": 3, "entitySpecificity": 2, "signalRichness": 3, "timeliness": 2, "total": 18}, "absenceMeaning": "not_interpretable", "independenceGroup": "au_environment"
+    },
+    {
+      "id": "au_accc_acquisitions", "name": "ACCC acquisitions register", "family": "merger_control_notification", "jurisdiction": "AU", "authority": "Australian Competition and Consumer Commission", "trigger": "notify a covered acquisition before it proceeds", "obligationClass": "statutory_precondition", "timeClass": "precondition", "status": "verified", "tier": "A", "preactivityEligible": true,
+      "coverage": {"breadth": "cross_industry_conditional", "knownGaps": ["Only acquisitions that meet the legal test are covered"]},
+      "access": {"public": true, "method": "html", "format": "HTML register", "authentication": "none", "docsUrl": "https://www.accc.gov.au/public-registers/acquisitions-and-mergers-registers/acquisitions-register", "termsUrl": "https://www.accc.gov.au/about-us/using-our-website/disclaimer-and-copyright", "cadence": "daily", "reuseNotes": "Keep acquirer and target roles separate and exclude long third-party descriptions"},
+      "evidence": {"obligationUrls": ["https://www.accc.gov.au/business/mergers-and-acquisitions/merger-reform"], "accessUrls": ["https://www.accc.gov.au/public-registers/acquisitions-and-mergers-registers/acquisitions-register", "https://www.accc.gov.au/robots.txt"], "checkedAt": "2026-08-19"},
+      "limits": ["A notification does not prove that the deal will close"], "score": {"compulsion": 3, "preactivity": 3, "breadth": 2, "publicAccess": 3, "entitySpecificity": 3, "signalRichness": 3, "timeliness": 3, "total": 20}, "absenceMeaning": "limited", "independenceGroup": "au_merger_control"
+    },
+    {
+      "id": "us_sec_registration", "name": "SEC registration statements", "family": "securities_registration", "jurisdiction": "US", "authority": "US Securities and Exchange Commission", "trigger": "register a covered public securities offering", "obligationClass": "statutory_precondition", "timeClass": "precondition", "status": "verified", "tier": "A", "preactivityEligible": true,
+      "coverage": {"breadth": "cross_industry_conditional", "knownGaps": ["Private offerings and exemptions are not covered"]},
+      "access": {"public": true, "method": "api", "format": "JSON and filing documents", "authentication": "none", "docsUrl": "https://www.sec.gov/search-filings/edgar-application-programming-interfaces", "termsUrl": "https://www.sec.gov/about/webmaster-frequently-asked-questions", "cadence": "minutes", "reuseNotes": "Follow SEC fair access limits and identify the client"},
+      "evidence": {"obligationUrls": ["https://www.sec.gov/resources-small-businesses/going-public"], "accessUrls": ["https://www.sec.gov/search-filings/edgar-application-programming-interfaces"], "checkedAt": "2026-08-19"},
+      "limits": ["Only selected pre-offering forms belong in early activity"], "score": {"compulsion": 3, "preactivity": 3, "breadth": 2, "publicAccess": 3, "entitySpecificity": 3, "signalRichness": 3, "timeliness": 3, "total": 20}, "absenceMeaning": "not_interpretable", "independenceGroup": "us_sec_filing"
+    },
+    {
+      "id": "us_sec_proxy", "name": "SEC proxy and meeting filings", "family": "shareholder_meeting_material", "jurisdiction": "US", "authority": "US Securities and Exchange Commission", "trigger": "ask shareholders to approve a covered company action", "obligationClass": "statutory_precondition", "timeClass": "predecision", "status": "verified", "tier": "A", "preactivityEligible": true,
+      "coverage": {"breadth": "cross_industry_conditional", "knownGaps": ["Only companies and actions covered by proxy rules appear"]},
+      "access": {"public": true, "method": "api", "format": "JSON and filing documents", "authentication": "none", "docsUrl": "https://www.sec.gov/search-filings/edgar-application-programming-interfaces", "termsUrl": "https://www.sec.gov/about/webmaster-frequently-asked-questions", "cadence": "minutes", "reuseNotes": "Filter to filings tied to a future vote or transaction"},
+      "evidence": {"obligationUrls": ["https://www.sec.gov/resources-small-businesses/going-public/proxy-statements-how-submit"], "accessUrls": ["https://www.sec.gov/search-filings/edgar-application-programming-interfaces"], "checkedAt": "2026-08-19"},
+      "limits": ["A proposed action may fail at the vote or be withdrawn"], "score": {"compulsion": 3, "preactivity": 2, "breadth": 2, "publicAccess": 3, "entitySpecificity": 3, "signalRichness": 3, "timeliness": 3, "total": 19}, "absenceMeaning": "not_interpretable", "independenceGroup": "us_sec_filing"
+    },
+    {
+      "id": "au_asx_announcements", "name": "ASX company announcements", "family": "continuous_disclosure", "jurisdiction": "AU", "authority": "Australian Securities Exchange", "trigger": "disclose market sensitive information when the rule applies", "obligationClass": "statutory_precondition", "timeClass": "predecision", "status": "researched", "tier": "B", "preactivityEligible": true,
+      "coverage": {"breadth": "cross_industry_conditional", "knownGaps": ["Confidential plans can stay undisclosed under rule exceptions"]},
+      "access": {"public": true, "method": "html", "format": "HTML and PDF", "authentication": "none", "docsUrl": "https://www.asx.com.au/markets/trade-our-cash-market/announcements", "termsUrl": "https://www.asx.com.au/about/legal", "cadence": "minutes", "reuseNotes": "The complete real time data feed is paid, so use public pages within their rules"},
+      "evidence": {"obligationUrls": ["https://www.asx.com.au/about/regulation/rules-guidance-notes-and-waivers/asx-listing-rules-guidance-notes-and-waivers"], "accessUrls": ["https://www.asx.com.au/markets/trade-our-cash-market/announcements"], "checkedAt": "2026-08-19"},
+      "limits": ["Missing announcements never prove that no project exists"], "score": {"compulsion": 3, "preactivity": 2, "breadth": 2, "publicAccess": 2, "entitySpecificity": 3, "signalRichness": 3, "timeliness": 3, "total": 18}, "absenceMeaning": "not_interpretable", "independenceGroup": "au_listed_disclosure"
+    },
+    {
+      "id": "au_ip_trademarks", "name": "IP Australia trade mark search", "family": "trademark_application", "jurisdiction": "AU", "authority": "IP Australia", "trigger": "apply for legal protection for a trade mark", "obligationClass": "voluntary_legal_protection", "timeClass": "predecision", "status": "verified", "tier": "B", "preactivityEligible": true,
+      "coverage": {"breadth": "near_universal", "knownGaps": ["Applying is optional", "A mark may be defensive or unused"]},
+      "access": {"public": true, "method": "api", "format": "JSON", "authentication": "free_key", "docsUrl": "https://portal.api.ipaustralia.gov.au/", "termsUrl": "https://www.ipaustralia.gov.au/about-us/corporate/copyright", "cadence": "daily", "reuseNotes": "A free developer account may be needed"},
+      "evidence": {"obligationUrls": ["https://www.ipaustralia.gov.au/trade-marks/how-to-apply-for-a-trade-mark"], "accessUrls": ["https://portal.api.ipaustralia.gov.au/"], "checkedAt": "2026-08-19"},
+      "limits": ["A missing application is not evidence", "An application does not prove a launch"], "score": {"compulsion": 1, "preactivity": 2, "breadth": 3, "publicAccess": 3, "entitySpecificity": 3, "signalRichness": 2, "timeliness": 2, "total": 16}, "absenceMeaning": "not_interpretable", "independenceGroup": "au_ip_application"
+    },
+    {
+      "id": "us_patent_publication", "name": "USPTO patent application publication", "family": "patent_publication", "jurisdiction": "US", "authority": "United States Patent and Trademark Office", "trigger": "seek a patent and allow normal application publication", "obligationClass": "voluntary_legal_protection", "timeClass": "simultaneous_or_unknown", "status": "researched", "tier": "C", "preactivityEligible": false,
+      "coverage": {"breadth": "near_universal", "knownGaps": ["Publication is often about 18 months after filing", "Some applications are not published"]},
+      "access": {"public": true, "method": "api", "format": "JSON and documents", "authentication": "none", "docsUrl": "https://data.uspto.gov/apis", "termsUrl": "https://www.uspto.gov/terms-use-uspto-websites", "cadence": "weekly", "reuseNotes": "Use as technology context unless the dates prove early value"},
+      "evidence": {"obligationUrls": ["https://www.uspto.gov/web/offices/pac/mpep/s1120.html"], "accessUrls": ["https://data.uspto.gov/apis"], "checkedAt": "2026-08-19"},
+      "limits": ["Usually too late for broad early warning"], "score": {"compulsion": 1, "preactivity": 1, "breadth": 3, "publicAccess": 2, "entitySpecificity": 3, "signalRichness": 3, "timeliness": 0, "total": 13}, "absenceMeaning": "not_interpretable", "independenceGroup": "us_ip_application"
+    },
+    {
+      "id": "us_warn_public_notices", "name": "Public WARN notice lists", "family": "workforce_advance_notice", "jurisdiction": "US", "authority": "US Department of Labor and state agencies", "trigger": "plan a covered mass layoff or plant closing", "obligationClass": "statutory_advance_notice", "timeClass": "advance_notice", "status": "researched", "tier": "A", "preactivityEligible": true,
+      "coverage": {"breadth": "cross_industry_conditional", "knownGaps": ["There is no complete federal public API", "State publication quality varies"]},
+      "access": {"public": true, "method": "bulk", "format": "CSV, spreadsheet or HTML by state", "authentication": "none", "docsUrl": "https://www.dol.gov/agencies/eta/layoffs/warn", "termsUrl": "https://www.dol.gov/general/aboutdol/website-policies", "cadence": "weekly", "reuseNotes": "Each state source needs a separate coverage note"},
+      "evidence": {"obligationUrls": ["https://www.dol.gov/agencies/eta/layoffs/warn"], "accessUrls": ["https://www.dol.gov/agencies/eta/layoffs/warn"], "checkedAt": "2026-08-19"},
+      "limits": ["Do not claim complete US coverage from one state list"], "score": {"compulsion": 3, "preactivity": 3, "breadth": 2, "publicAccess": 2, "entitySpecificity": 2, "signalRichness": 3, "timeliness": 2, "total": 17}, "absenceMeaning": "not_interpretable", "independenceGroup": "us_workforce_notice"
+    },
+    {
+      "id": "us_foreign_labor_disclosure", "name": "DOL foreign labor disclosure data", "family": "foreign_labor_certification", "jurisdiction": "US", "authority": "US Department of Labor", "trigger": "apply for covered foreign labor certification", "obligationClass": "statutory_precondition", "timeClass": "simultaneous_or_unknown", "status": "researched", "tier": "B", "preactivityEligible": false,
+      "coverage": {"breadth": "cross_industry_conditional", "knownGaps": ["Public bulk release can lag behind the private application"]},
+      "access": {"public": true, "method": "bulk", "format": "CSV and spreadsheet", "authentication": "none", "docsUrl": "https://www.dol.gov/agencies/eta/foreign-labor/performance", "termsUrl": "https://www.dol.gov/general/aboutdol/website-policies", "cadence": "quarterly", "reuseNotes": "Score using the public release date, not the private filing date"},
+      "evidence": {"obligationUrls": ["https://www.uscis.gov/working-in-the-united-states/h-1b-specialty-occupations"], "accessUrls": ["https://www.dol.gov/agencies/eta/foreign-labor/performance"], "checkedAt": "2026-08-19"},
+      "limits": ["The public release may arrive too late for early warning"], "score": {"compulsion": 3, "preactivity": 1, "breadth": 2, "publicAccess": 3, "entitySpecificity": 3, "signalRichness": 2, "timeliness": 1, "total": 15}, "absenceMeaning": "not_interpretable", "independenceGroup": "us_workforce_filing"
+    },
+    {
+      "id": "uk_ico_fee_register", "name": "ICO data protection fee register", "family": "data_controller_register", "jurisdiction": "GB", "authority": "Information Commissioner's Office", "trigger": "process personal data when the fee duty applies", "obligationClass": "statutory_precondition", "timeClass": "precondition", "status": "researched", "tier": "B", "preactivityEligible": true,
+      "coverage": {"breadth": "cross_industry_conditional", "knownGaps": ["Exempt organisations do not appear", "The signal has little project detail"]},
+      "access": {"public": true, "method": "html", "format": "HTML", "authentication": "none", "docsUrl": "https://ico.org.uk/ESDWebPages/Search", "termsUrl": "https://ico.org.uk/global/copyright-and-re-use-of-materials/", "cadence": "daily", "reuseNotes": "Do not keep contact or address fields unless needed and allowed"},
+      "evidence": {"obligationUrls": ["https://ico.org.uk/for-organisations/data-protection-fee/"], "accessUrls": ["https://ico.org.uk/ESDWebPages/Search"], "checkedAt": "2026-08-19"},
+      "limits": ["Use mainly for identity and trading name links"], "score": {"compulsion": 3, "preactivity": 2, "breadth": 2, "publicAccess": 1, "entitySpecificity": 3, "signalRichness": 1, "timeliness": 2, "total": 14}, "absenceMeaning": "not_interpretable", "independenceGroup": "uk_data_controller"
+    },
+    {
+      "id": "uk_public_licensing_registers", "name": "Public licensing registers", "family": "general_public_licence", "jurisdiction": "GB local", "authority": "Local licensing authorities", "trigger": "apply for a covered public licence", "obligationClass": "regulatory_predecision_publication", "timeClass": "predecision", "status": "candidate", "tier": "B", "preactivityEligible": false,
+      "coverage": {"breadth": "cross_industry_conditional", "knownGaps": ["Registers and access methods vary by authority"]},
+      "access": {"public": true, "method": "html", "format": "HTML", "authentication": "none", "docsUrl": "https://www.gov.uk/find-licences", "termsUrl": null, "cadence": "varies", "reuseNotes": "Check each local register before automated collection"},
+      "evidence": {"obligationUrls": ["https://www.legislation.gov.uk/ukpga/2003/17/section/8"], "accessUrls": ["https://www.gov.uk/find-licences"], "checkedAt": "2026-08-19"},
+      "limits": ["Do not treat one local register as national coverage"], "score": {"compulsion": 3, "preactivity": 2, "breadth": 2, "publicAccess": 1, "entitySpecificity": 2, "signalRichness": 2, "timeliness": 2, "total": 14}, "absenceMeaning": "not_interpretable", "independenceGroup": "local_licensing"
+    },
+    {
+      "id": "au_ppsr", "name": "Personal Property Securities Register", "family": "secured_interest_register", "jurisdiction": "AU", "authority": "Australian Financial Security Authority", "trigger": "register a security interest to protect priority", "obligationClass": "voluntary_legal_protection", "timeClass": "simultaneous_or_unknown", "status": "researched", "tier": "C", "preactivityEligible": false,
+      "coverage": {"breadth": "near_universal", "knownGaps": ["Search is paid", "Registration may follow the finance event"]},
+      "access": {"public": true, "method": "paid_search", "format": "Search result", "authentication": "paid", "docsUrl": "https://www.ppsr.gov.au/", "termsUrl": "https://www.ppsr.gov.au/about-us/legal", "cadence": "live", "reuseNotes": "Do not bulk collect or pay for searches in the prototype"},
+      "evidence": {"obligationUrls": ["https://www.ppsr.gov.au/about-us/about-ppsr"], "accessUrls": ["https://www.ppsr.gov.au/searching"], "checkedAt": "2026-08-19"},
+      "limits": ["Not a reliable pre-financing signal", "Paid access conflicts with the free-source plan"], "score": {"compulsion": 1, "preactivity": 1, "breadth": 3, "publicAccess": 1, "entitySpecificity": 3, "signalRichness": 1, "timeliness": 2, "total": 12}, "absenceMeaning": "not_interpretable", "independenceGroup": "au_secured_interest"
+    },
+    {
+      "id": "uk_company_charges", "name": "Companies House charges", "family": "company_charge", "jurisdiction": "GB", "authority": "Companies House", "trigger": "file a company charge after it is created", "obligationClass": "post_event_mandatory", "timeClass": "post_event", "status": "researched", "tier": "C", "preactivityEligible": false,
+      "coverage": {"breadth": "near_universal", "knownGaps": ["The normal filing window is after the charge is created"]},
+      "access": {"public": true, "method": "api", "format": "JSON", "authentication": "free_key", "docsUrl": "https://developer.company-information.service.gov.uk/", "termsUrl": "https://www.gov.uk/government/publications/companies-house-accreditation-to-use-our-data/companies-house-data-products", "cadence": "daily", "reuseNotes": "Keep only as later financing context"},
+      "evidence": {"obligationUrls": ["https://www.gov.uk/government/publications/register-particulars-of-a-charge-mr01"], "accessUrls": ["https://developer.company-information.service.gov.uk/"], "checkedAt": "2026-08-19"},
+      "limits": ["Never use as proof of activity before financing"], "score": {"compulsion": 3, "preactivity": 0, "breadth": 3, "publicAccess": 3, "entitySpecificity": 3, "signalRichness": 2, "timeliness": 2, "total": 16}, "absenceMeaning": "not_interpretable", "independenceGroup": "uk_company_filing"
+    },
+    {
+      "id": "uk_insolvency_notices", "name": "Gazette insolvency and strike off notices", "family": "insolvency_preoutcome_notice", "jurisdiction": "GB", "authority": "The Gazette and Companies House", "trigger": "publish a formal insolvency or strike off step", "obligationClass": "regulatory_predecision_publication", "timeClass": "predecision", "status": "researched", "tier": "B", "preactivityEligible": true,
+      "coverage": {"breadth": "cross_industry_conditional", "knownGaps": ["The notice comes after distress has started"]},
+      "access": {"public": true, "method": "api", "format": "JSON and RDF", "authentication": "none", "docsUrl": "https://www.thegazette.co.uk/data", "termsUrl": "https://www.thegazette.co.uk/terms-and-conditions", "cadence": "daily", "reuseNotes": "Describe this as pre-outcome, not early distress detection"},
+      "evidence": {"obligationUrls": ["https://www.gov.uk/strike-off-your-company-from-companies-register"], "accessUrls": ["https://www.thegazette.co.uk/insolvency"], "checkedAt": "2026-08-19"},
+      "limits": ["It does not show the first point of financial distress"], "score": {"compulsion": 3, "preactivity": 2, "breadth": 2, "publicAccess": 2, "entitySpecificity": 3, "signalRichness": 2, "timeliness": 2, "total": 16}, "absenceMeaning": "not_interpretable", "independenceGroup": "uk_insolvency_notice"
+    },
+    {
+      "id": "global_court_dockets", "name": "Public court and tribunal dockets", "family": "court_tribunal_docket", "jurisdiction": "Multiple", "authority": "Courts and tribunals", "trigger": "start or update a public legal case", "obligationClass": "regulatory_predecision_publication", "timeClass": "simultaneous_or_unknown", "status": "candidate", "tier": "C", "preactivityEligible": false,
+      "coverage": {"breadth": "near_universal", "knownGaps": ["Access is fragmented, often paid, and sometimes sealed"]},
+      "access": {"public": true, "method": "paid_search", "format": "Varies", "authentication": "paid", "docsUrl": null, "termsUrl": null, "cadence": "varies", "reuseNotes": "No broad adapter until one jurisdiction passes the access gate"},
+      "evidence": {"obligationUrls": [], "accessUrls": [], "checkedAt": "2026-08-19"},
+      "limits": ["A docket usually appears after a dispute or legal step has begun"], "score": {"compulsion": 2, "preactivity": 1, "breadth": 3, "publicAccess": 1, "entitySpecificity": 2, "signalRichness": 2, "timeliness": 2, "total": 13}, "absenceMeaning": "not_interpretable", "independenceGroup": "court_record"
+    },
+    {
+      "id": "global_customs_manifests", "name": "Customs and shipping manifests", "family": "customs_manifest", "jurisdiction": "Multiple", "authority": "Customs and transport authorities", "trigger": "submit transport and customs information", "obligationClass": "confidential_mandatory", "timeClass": "confidential", "status": "rejected", "tier": "D", "preactivityEligible": false,
+      "coverage": {"breadth": "cross_industry_conditional", "knownGaps": ["Company data can be hidden, suppressed or sold through private vendors"]},
+      "access": {"public": false, "method": "none", "format": "Not consistently public", "authentication": "not_available", "docsUrl": null, "termsUrl": null, "cadence": "unknown", "reuseNotes": "Do not use private broker data as official public evidence"},
+      "evidence": {"obligationUrls": ["https://www.cbp.gov/trade/automated"], "accessUrls": [], "checkedAt": "2026-08-19"},
+      "limits": ["There is no broad, complete and lawful public company feed"], "score": {"compulsion": 2, "preactivity": 1, "breadth": 2, "publicAccess": 0, "entitySpecificity": 1, "signalRichness": 2, "timeliness": 2, "total": 10}, "absenceMeaning": "not_interpretable", "independenceGroup": "customs_record", "hardFailure": "Public access and reuse cannot be proven across jurisdictions", "reconsiderWhen": "A specific jurisdiction offers an official public API with clear reuse rights"
+    },
+    {
+      "id": "global_bgp_rpki", "name": "BGP and RPKI activity", "family": "network_telemetry", "jurisdiction": "Global", "authority": "Network operators and Regional Internet Registries", "trigger": "announce or secure public network routes", "obligationClass": "automatic_operational_trace", "timeClass": "simultaneous_or_unknown", "status": "researched", "tier": "C", "preactivityEligible": false,
+      "coverage": {"breadth": "cross_industry_conditional", "knownGaps": ["Cloud users are not visible as network owners"]},
+      "access": {"public": true, "method": "api", "format": "JSON and routing data", "authentication": "none", "docsUrl": "https://stat.ripe.net/docs/data_api", "termsUrl": "https://www.ripe.net/about-us/legal/ripe-ncc-terms-and-conditions/", "cadence": "minutes", "reuseNotes": "Use only as supporting network telemetry"},
+      "evidence": {"obligationUrls": ["https://www.ripe.net/manage-ips-and-asns/resource-management/rpki/"], "accessUrls": ["https://stat.ripe.net/docs/data_api"], "checkedAt": "2026-08-19"},
+      "limits": ["Routing activity is not an approval record and is often routine"], "score": {"compulsion": 1, "preactivity": 1, "breadth": 2, "publicAccess": 3, "entitySpecificity": 1, "signalRichness": 1, "timeliness": 3, "total": 12}, "absenceMeaning": "not_interpretable", "independenceGroup": "internet_routing"
+    },
+    {
+      "id": "global_voluntary_company_activity", "name": "GitHub, jobs, social and company pages", "family": "voluntary_company_activity", "jurisdiction": "Global", "authority": "Companies and hosting services", "trigger": "choose to publish code, jobs or company content", "obligationClass": "voluntary_disclosure", "timeClass": "simultaneous_or_unknown", "status": "rejected", "tier": "D", "preactivityEligible": false,
+      "coverage": {"breadth": "near_universal", "knownGaps": ["Private work, internal hiring and other platforms are invisible"]},
+      "access": {"public": true, "method": "api", "format": "Varies", "authentication": "none", "docsUrl": "https://docs.github.com/en/rest", "termsUrl": "https://docs.github.com/en/site-policy/github-terms/github-terms-of-service", "cadence": "varies", "reuseNotes": "Keep GitHub and public jobs as supporting clues only"},
+      "evidence": {"obligationUrls": [], "accessUrls": ["https://docs.github.com/en/rest"], "checkedAt": "2026-08-19"},
+      "limits": ["Missing activity means nothing", "A single item cannot support a strong claim"], "score": {"compulsion": 0, "preactivity": 1, "breadth": 3, "publicAccess": 3, "entitySpecificity": 2, "signalRichness": 2, "timeliness": 3, "total": 14}, "absenceMeaning": "not_interpretable", "independenceGroup": "company_voluntary", "hardFailure": "Publication is optional and incomplete", "reconsiderWhen": "Never as a main source; keep only as supporting evidence"
+    },
+    {
+      "id": "us_hsr_confidential", "name": "US HSR merger filings", "family": "merger_control_notification", "jurisdiction": "US", "authority": "Federal Trade Commission", "trigger": "notify a covered merger before closing", "obligationClass": "confidential_mandatory", "timeClass": "confidential", "status": "rejected", "tier": "D", "preactivityEligible": false,
+      "coverage": {"breadth": "cross_industry_conditional", "knownGaps": ["The filing and even confirmation of filing are confidential"]},
+      "access": {"public": false, "method": "none", "format": "Confidential", "authentication": "not_available", "docsUrl": "https://www.ftc.gov/enforcement/premerger-notification-program", "termsUrl": null, "cadence": "not public", "reuseNotes": "Do not build a collector and do not infer a filing from silence"},
+      "evidence": {"obligationUrls": ["https://www.ftc.gov/enforcement/premerger-notification-program"], "accessUrls": ["https://www.ftc.gov/enforcement/premerger-notification-program/hsr-resources/confidentiality"], "checkedAt": "2026-08-19"},
+      "limits": ["No public record is available for collection"], "score": {"compulsion": 3, "preactivity": 3, "breadth": 2, "publicAccess": 0, "entitySpecificity": 0, "signalRichness": 0, "timeliness": 0, "total": 8}, "absenceMeaning": "not_interpretable", "independenceGroup": "us_merger_control", "hardFailure": "The required filing is confidential", "reconsiderWhen": "The law creates a public pre-decision register"
+    },
+    {
+      "id": "us_sec_form_d", "name": "SEC Form D", "family": "securities_registration", "jurisdiction": "US", "authority": "US Securities and Exchange Commission", "trigger": "report a covered exempt securities sale", "obligationClass": "post_event_mandatory", "timeClass": "post_event", "status": "rejected", "tier": "D", "preactivityEligible": false,
+      "coverage": {"breadth": "cross_industry_conditional", "knownGaps": ["The normal deadline is after the first sale"]},
+      "access": {"public": true, "method": "api", "format": "Filing data", "authentication": "none", "docsUrl": "https://www.sec.gov/submit-filings/forms-index/aboutformsformd", "termsUrl": "https://www.sec.gov/about/webmaster-frequently-asked-questions", "cadence": "minutes", "reuseNotes": "Keep only as later timeline context"},
+      "evidence": {"obligationUrls": ["https://www.sec.gov/submit-filings/forms-index/aboutformsformd"], "accessUrls": ["https://www.sec.gov/search-filings/edgar-application-programming-interfaces"], "checkedAt": "2026-08-19"},
+      "limits": ["It is not a normal pre-sale notice"], "score": {"compulsion": 3, "preactivity": 0, "breadth": 2, "publicAccess": 3, "entitySpecificity": 3, "signalRichness": 2, "timeliness": 3, "total": 16}, "absenceMeaning": "not_interpretable", "independenceGroup": "us_sec_filing", "hardFailure": "The ordinary filing deadline is after the event", "reconsiderWhen": "Use only as historical context"
+    },
+    {
+      "id": "us_sec_form_8k", "name": "SEC Form 8-K", "family": "continuous_disclosure", "jurisdiction": "US", "authority": "US Securities and Exchange Commission", "trigger": "report a covered material event", "obligationClass": "post_event_mandatory", "timeClass": "post_event", "status": "rejected", "tier": "D", "preactivityEligible": false,
+      "coverage": {"breadth": "cross_industry_conditional", "knownGaps": ["The form generally reports an event after it happened"]},
+      "access": {"public": true, "method": "api", "format": "Filing data", "authentication": "none", "docsUrl": "https://www.sec.gov/files/form8-k.pdf", "termsUrl": "https://www.sec.gov/about/webmaster-frequently-asked-questions", "cadence": "minutes", "reuseNotes": "Keep only as later timeline context"},
+      "evidence": {"obligationUrls": ["https://www.sec.gov/files/form8-k.pdf"], "accessUrls": ["https://www.sec.gov/search-filings/edgar-application-programming-interfaces"], "checkedAt": "2026-08-19"},
+      "limits": ["It cannot support a broad before-announcement claim"], "score": {"compulsion": 3, "preactivity": 0, "breadth": 2, "publicAccess": 3, "entitySpecificity": 3, "signalRichness": 2, "timeliness": 3, "total": 16}, "absenceMeaning": "not_interpretable", "independenceGroup": "us_sec_filing", "hardFailure": "The ordinary deadline follows the trigger event", "reconsiderWhen": "Use only as historical context"
+    },
+    {
+      "id": "sector_vehicle_vin", "name": "Vehicle and VIN records", "family": "deferred_vehicle_record", "jurisdiction": "Multiple", "authority": "Vehicle regulators", "trigger": "seek covered vehicle approval or registration", "obligationClass": "statutory_precondition", "timeClass": "precondition", "status": "deferred_sector", "tier": "B", "preactivityEligible": false,
+      "coverage": {"breadth": "one_sector", "knownGaps": ["Only useful for the automotive sector"]},
+      "access": {"public": true, "method": "api", "format": "Varies", "authentication": "none", "docsUrl": "https://vpic.nhtsa.dot.gov/api/", "termsUrl": "https://www.nhtsa.gov/about-nhtsa/website-policies", "cadence": "varies", "reuseNotes": "Add later through an automotive source pack"},
+      "evidence": {"obligationUrls": ["https://www.nhtsa.gov/vehicle-manufacturers"], "accessUrls": ["https://vpic.nhtsa.dot.gov/api/"], "checkedAt": "2026-08-19"},
+      "limits": ["Not a broad cross-industry source"], "score": {"compulsion": 3, "preactivity": 3, "breadth": 1, "publicAccess": 3, "entitySpecificity": 2, "signalRichness": 3, "timeliness": 2, "total": 17}, "absenceMeaning": "not_interpretable", "independenceGroup": "vehicle_regulator"
+    },
+    {
+      "id": "sector_clinical_trials", "name": "Clinical trial registers", "family": "deferred_clinical_trial", "jurisdiction": "Multiple", "authority": "Health regulators and trial registries", "trigger": "register a covered clinical study", "obligationClass": "statutory_precondition", "timeClass": "precondition", "status": "deferred_sector", "tier": "B", "preactivityEligible": false,
+      "coverage": {"breadth": "one_sector", "knownGaps": ["Only useful for health and life science activity"]},
+      "access": {"public": true, "method": "api", "format": "JSON", "authentication": "none", "docsUrl": "https://clinicaltrials.gov/data-api/about-api", "termsUrl": "https://clinicaltrials.gov/about-site/terms-conditions", "cadence": "daily", "reuseNotes": "Add later through a health source pack"},
+      "evidence": {"obligationUrls": ["https://clinicaltrials.gov/policy/reporting-requirements"], "accessUrls": ["https://clinicaltrials.gov/data-api/about-api"], "checkedAt": "2026-08-19"},
+      "limits": ["Not a broad cross-industry source"], "score": {"compulsion": 3, "preactivity": 3, "breadth": 1, "publicAccess": 3, "entitySpecificity": 2, "signalRichness": 3, "timeliness": 2, "total": 17}, "absenceMeaning": "not_interpretable", "independenceGroup": "clinical_trial_register"
+    }
+  ]
+}

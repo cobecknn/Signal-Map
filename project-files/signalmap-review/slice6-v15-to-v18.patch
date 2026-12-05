@@ -1,0 +1,1452 @@
+diff --git a/.gitignore b/.gitignore
+index b75bbac..3bfb111 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -14,6 +14,7 @@ signalmap-graph.json
+ signalmap-companies.json
+ *-graph.json
+ *-forecasts.json
++*-coverage.json
+ *-companies.json
+ 
+ # Node / Next.js
+diff --git a/SETUP.md b/SETUP.md
+index 0dd76c5..de6b7a0 100644
+--- a/SETUP.md
++++ b/SETUP.md
+@@ -123,7 +123,7 @@ All are optional. Set them in the same PowerShell window before `npm.cmd run dev
+ | `SIGNALMAP_LLM_BASE_URL` | `http://localhost:11434/v1` | `http://localhost:8080/v1` for llama.cpp, `http://localhost:1234/v1` for LM Studio |
+ | `SIGNALMAP_LLM_API_KEY` | none | Only for servers that require one; Ollama does not |
+ | `SIGNALMAP_LLM_TIMEOUT` | `120` | Seconds to wait for one model answer |
+-| `SIGNALMAP_LLM_MAX_CALLS` | `500` | Cap on model calls per API run |
++| `SIGNALMAP_LLM_MAX_CALLS` | `5000` | Cap on model calls per API run |
+ | `SIGNALMAP_SNAPSHOT_MODE` | `false` | `true` serves the cached General Motors snapshot |
+ | `SIGNALMAP_API_PORT` | `8010` | Change if port 8010 is taken |
+ | `SIGNALMAP_AUTO_COLLECT` | `true` | `false` stops automatic first-run collection |
+diff --git a/apps/api/collection_jobs.py b/apps/api/collection_jobs.py
+index f7b875e..8823b7e 100644
+--- a/apps/api/collection_jobs.py
++++ b/apps/api/collection_jobs.py
+@@ -3,6 +3,7 @@
+ from __future__ import annotations
+ 
+ import asyncio
++import json
+ from datetime import datetime, timezone
+ from pathlib import Path
+ from threading import Event
+@@ -21,11 +22,91 @@ class CollectionJobs:
+         self.task: asyncio.Task | None = None
+         self.stop = Event()
+         self.state: dict = {"status": "idle", "completed": 0, "total": 0}
++        self.queue: list[str | None] = []
++        # Companies someone asked for (Analyse company) whose collection has not finished yet.
++        self.requested: set[str] = set()
++        # Which sources were checked for each company in its latest collection.
++        self.coverage_path = database.with_name(f"{database.stem}-coverage.json")
++
++    def label(self, company_id: str) -> str | None:
++        """"Waiting to collect", "Collecting now (x of y checks)" or None for this company."""
++        if company_id in self.queue:
++            return "Waiting to collect"
++        if not self.collecting(company_id):
++            return None
++        if self.state.get("currentCompany") == company_id:
++            return f"Collecting now ({self.state.get('completed', 0)} of {self.state.get('total') or '?'} checks)"
++        return "Waiting to collect"
++
++    def collecting(self, company_id: str) -> bool:
++        """True while a running or waiting collection includes this company."""
++        if company_id in self.queue or (None in self.queue and company_id):
++            return True
++        return (
++            self.state.get("status") == "running"
++            and self.state.get("companyId") in (None, company_id)
++            and company_id not in self.state.get("finishedCompanies", [])
++        )
++
++    def coverage(self, company_id: str) -> dict | None:
++        try:
++            return json.loads(self.coverage_path.read_text()).get(company_id)
++        except (OSError, ValueError):
++            return None
++
++    def _progress(self, progress: dict) -> None:
++        progress = dict(progress)
++        # The job's own companyId says which companies it covers; the progress names the one being checked.
++        if "companyId" in progress:
++            progress["currentCompany"] = progress.pop("companyId")
++        finished = progress.pop("finishedCompany", None)
++        company_results = progress.pop("companyResults", None)
++        self.state.update(progress)
++        if finished:
++            self.state["finishedCompanies"] = [*self.state.get("finishedCompanies", []), finished]
++            self._save_coverage({"results": company_results or []})
++            self.requested.discard(finished)
++
++    def progress_note(self, company_id: str) -> str:
++        """The provisional line for a report written while this company is still being collected."""
++        if company_id in self.queue:
++            return "Provisional: this company is waiting for its collection to start; the report uses the records collected before."
++        if not self.collecting(company_id):
++            return ""
++        return f"Provisional: collection still running ({self.state.get('completed', 0)} of {self.state.get('total') or '?'} checks); the report uses the records collected so far."
++
++    def _save_coverage(self, result: dict) -> None:
++        try:
++            saved = json.loads(self.coverage_path.read_text())
++        except (OSError, ValueError):
++            saved = {}
++        checked_at = datetime.now(timezone.utc).isoformat()
++        by_company: dict[str, list] = {}
++        for item in [*result.get("results", []), *result.get("notCovered", [])]:
++            if item.get("companyId"):
++                by_company.setdefault(item["companyId"], []).append(
++                    {key: item[key] for key in ("sourceId", "status", "fetched", "new", "error", "reason") if key in item}
++                )
++        for company_id, sources in by_company.items():
++            saved[company_id] = {"checkedAt": checked_at, "sources": sources}
++        try:
++            self.coverage_path.write_text(json.dumps(saved, indent=2))
++        except OSError:
++            pass
+ 
+     def start(self, company_id: str | None = None) -> dict:
+         # Called on the event loop: checking and scheduling have no await gap.
++        if company_id:
++            self.requested.add(company_id)
+         if self.task is not None and not self.task.done():
+-            return dict(self.state)
++            # A company added while another collection runs is collected straight after it.
++            if not self.collecting(company_id or "") and company_id not in self.queue:
++                self.queue.append(company_id)
++            return {**self.state, "queued": list(self.queue)}
++        self._begin(company_id)
++        return dict(self.state)
++
++    def _begin(self, company_id: str | None) -> None:
+         self.stop.clear()
+         self.state = {
+             "status": "running", "completed": 0, "total": 0,
+@@ -33,7 +114,6 @@ class CollectionJobs:
+             "startedAt": datetime.now(timezone.utc).isoformat(),
+         }
+         self.task = asyncio.create_task(self._run(company_id))
+-        return dict(self.state)
+ 
+     async def _run(self, company_id: str | None) -> None:
+         loop = asyncio.get_running_loop()
+@@ -43,16 +123,24 @@ class CollectionJobs:
+                 self.database,
+                 graph_path=self.graph_path,
+                 company_ids=[company_id] if company_id else None,
+-                on_progress=lambda progress: loop.call_soon_threadsafe(self.state.update, progress),
++                on_progress=lambda progress: loop.call_soon_threadsafe(self._progress, progress),
+                 stop=self.stop,
+             )
++            self._save_coverage(result)
+             self.state.update(
+                 status="stopped" if self.stop.is_set() else result["status"],
++                finishedAt=datetime.now(timezone.utc).isoformat(),
+                 completed=len(result["results"]),
+                 result=result,
+             )
+         except Exception as error:  # noqa: BLE001 - expose failure and allow retry
+             self.state.update(status="failed", error=str(error))
++        if company_id is None:
++            self.requested = {item for item in self.requested if item in self.queue}
++        else:
++            self.requested.discard(company_id)
++        if self.queue and not self.stop.is_set():
++            self._begin(self.queue.pop(0))
+ 
+     async def close(self) -> None:
+         self.stop.set()
+diff --git a/apps/api/main.py b/apps/api/main.py
+index 3252bcb..028abb9 100644
+--- a/apps/api/main.py
++++ b/apps/api/main.py
+@@ -3,10 +3,12 @@
+ from __future__ import annotations
+ 
+ import asyncio
++import hashlib
+ import json
+ import logging
+ import os
+ import threading
++import time
+ from contextlib import asynccontextmanager
+ from datetime import datetime, timedelta, timezone
+ from pathlib import Path
+@@ -54,6 +56,7 @@ DOCUMENT_TYPES = {
+     "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+ }
+ logger = logging.getLogger(__name__)
++PROVISIONAL_SECONDS = 180
+ UNIVERSE = ROOT / "config" / "automotive-universe.json"
+ 
+ 
+@@ -93,9 +96,35 @@ def create_app(
+     # The latest forecast headline per company, so the home page can show what Qwen wrote.
+     forecasts_file = database.with_name(f"{database.stem}-forecasts.json")
+ 
++    # The last report per company, reused while its records have not changed, so a page
++    # refresh does not ask the model again. A provisional report is reused for a few minutes
++    # even as records arrive, then rewritten; the final one is written when the company's checks finish.
++    report_cache: dict[str, dict] = {}
++
+     def locked_report(data: dict, strength: dict | None) -> dict:
++        company_id = str(data["company"]["id"])
++        note = "" if demo_enabled else jobs.progress_note(company_id)
++        coverage = coverage_rows(company_id)
++        key = hashlib.sha256(json.dumps(
++            [sorted(str(event["eventId"]) for event in [*(data.get("events") or []), *(data.get("allEvents") or [])]),
++             (strength or data.get("signalStrength") or {}).get("overall"), coverage, bool(note)],
++            sort_keys=True, default=str,
++        ).encode()).hexdigest()
+         with report_lock:
+-            result = build_report(data, writer=narrative_writer, describer=evidence_describer, signal_strength=strength)
++            cached = report_cache.get(company_id)
++            fresh = cached is not None and (
++                cached["key"] == key
++                or (note and cached["provisional"] and time.monotonic() - cached["at"] < PROVISIONAL_SECONDS)
++            )
++            if fresh:
++                return {**cached["result"], "provisional": note if cached["result"].get("provisional") else ""}
++            result = build_report(
++                data, writer=narrative_writer, describer=evidence_describer,
++                signal_strength=strength, coverage=coverage, provisional=note,
++            )
++            report_cache[company_id] = {"key": key, "result": result, "provisional": bool(note), "at": time.monotonic()}
++            if result["collecting"]:
++                return result
+             saved = read_forecasts()
+             likelihood = result["outlook"]["likelihood"]
+             saved[result["profileId"]] = {
+@@ -104,6 +133,7 @@ def create_app(
+                 "score": likelihood.get("score"),
+                 "band": likelihood.get("band"),
+                 "scoreName": result["scoring"]["name"],
++                "provisional": bool(result["provisional"]),
+             }
+             try:
+                 forecasts_file.write_text(json.dumps(saved, indent=2))
+@@ -111,6 +141,31 @@ def create_app(
+                 pass
+             return result
+ 
++    def coverage_rows(company_id: str) -> list[dict]:
++        """What each source found for the company in its latest collection."""
++        checked = jobs.coverage(company_id) if not demo_enabled else None
++        if not checked:
++            return []
++        labels = {source["id"]: source["name"] for source in require_valid_catalog(catalog_file)["sources"]}
++        by_source: dict[str, list[dict]] = {}
++        for item in checked["sources"]:
++            by_source.setdefault(item["sourceId"], []).append(item)
++        rows = []
++        for source_id, items in by_source.items():
++            found = sum(int(item.get("fetched") or 0) for item in items)
++            statuses = {item["status"] for item in items}
++            if found:
++                status = f"{found} {'record' if found == 1 else 'records'} returned"
++            elif "ok" in statuses:
++                status = "Checked, nothing found"
++            elif "failed" in statuses:
++                error = next(str(item.get("error") or "") for item in items if item["status"] == "failed")
++                status = f"Could not be reached ({error[:80]})" if error else "Could not be reached"
++            else:
++                status = str(items[0].get("reason") or "Not available for this company")
++            rows.append({"sourceId": source_id, "source": labels.get(source_id, source_id), "status": status, "found": found, "checkedAt": checked["checkedAt"]})
++        return sorted(rows, key=lambda row: (-row["found"], row["source"]))
++
+     def read_forecasts() -> dict:
+         try:
+             return json.loads(forecasts_file.read_text())
+@@ -120,7 +175,30 @@ def create_app(
+     def with_forecasts(cards: list[dict], events: list[dict]) -> list[dict]:
+         saved = read_forecasts()
+         pending = start_forecasts(cards, events, saved)
+-        return [{**card, "forecast": saved.get(card["id"]), "forecastPending": card["id"] in pending} for card in cards]
++        return [
++            {
++                **card, "forecast": saved.get(card["id"]), "forecastPending": card["id"] in pending,
++                "collecting": not demo_enabled and jobs.collecting(card["id"]),
++                "collectionLabel": None if demo_enabled else jobs.label(card["id"]),
++            }
++            for card in cards
++        ]
++
++    def with_requested(graph: list, cards: list[dict]) -> list[dict]:
++        return cards + requested_cards(graph, {card["id"] for card in cards})
++
++    def requested_cards(graph: list, listed: set[str]) -> list[dict]:
++        """Every tracked company is listed from the start, with its collection state, before its first records arrive."""
++        return [
++            {
++                "id": company.company_id, "name": company.canonical_name, "industry": company.industry,
++                "activityState": jobs.label(company.company_id) or "Not collected yet",
++                "latestMeaningfulEvent": None, "activeSourceFamilies": 0, "recentEvents": 0, "rankScore": 0,
++                "datasetLabel": "Public records",
++            }
++            for company in graph
++            if company.company_id not in listed
++        ]
+ 
+     # Cards without a forecast (or with one older than the company's newest record) get one
+     # written in the background, one report at a time, so nobody has to open each outlook.
+@@ -142,12 +220,13 @@ def create_app(
+                 company_id = refs.get(entity.get("entity_ref"))
+                 if company_id and seen > newest.get(company_id, ""):
+                     newest[company_id] = seen
+-        collecting = jobs.state.get("status") == "running"
+         todo = []
+         for card in cards:
++            if jobs.collecting(card["id"]) or not card.get("activeSourceFamilies"):
++                continue  # written once its own checks finish (or when it has records)
+             forecast = saved.get(card["id"]) or {}
+-            stale = not collecting and newest.get(card["id"], "") > str(forecast.get("generatedAt") or "")
+-            if forecast.get("score") is None or stale:
++            stale = newest.get(card["id"], "") > str(forecast.get("generatedAt") or "")
++            if forecast.get("score") is None or stale or forecast.get("provisional"):
+                 todo.append(card["id"])
+         with preparing_lock:
+             todo = [company_id for company_id in todo if company_id not in preparing]
+@@ -277,7 +356,7 @@ def create_app(
+             "mode": "live",
+             "universe": {"canonicalCompanies": len(graph), "registryMakeNames": None},
+             "rankings": rankings,
+-            "companies": with_forecasts(cards + quiet_company_cards(graph, events, {card["id"] for card in cards}), events),
++            "companies": with_forecasts(with_requested(graph, cards + quiet_company_cards(graph, events, {card["id"] for card in cards})), events),
+             "deepCompanies": deep_companies(),
+         }
+ 
+@@ -294,6 +373,7 @@ def create_app(
+             catalog = {source["id"]: source for source in require_valid_catalog(catalog_file)["sources"]}
+             items = company_cards(graph, rank_discoveries(events, catalog))
+             items += quiet_company_cards(graph, events, {item["id"] for item in items})
++            items = with_requested(graph, items)
+             items = with_forecasts(items, events)
+         return {
+             "mode": "snapshot" if demo_enabled else "live",
+diff --git a/apps/api/tests/test_fresh_collection.py b/apps/api/tests/test_fresh_collection.py
+index 0a2700e..b512b29 100644
+--- a/apps/api/tests/test_fresh_collection.py
++++ b/apps/api/tests/test_fresh_collection.py
+@@ -118,7 +118,9 @@ def test_empty_startup_collects_in_background_and_coalesces_requests(tmp_path, m
+                 running = (await client.get("/collection")).json()
+                 assert running["status"] == "running"
+                 assert (await client.get("/health")).status_code == 200
+-                assert (await client.get("/discoveries")).json()["companies"] == []
++                # Every tracked company is listed from the start, with its collection state.
++                cards = (await client.get("/discoveries")).json()["companies"]
++                assert cards and all(card["activeSourceFamilies"] == 0 and card["collecting"] for card in cards)
+                 duplicate = await client.post("/collection")
+                 assert duplicate.status_code == 202
+                 assert duplicate.json()["startedAt"] == running["startedAt"]
+diff --git a/apps/api/tests/test_report_api.py b/apps/api/tests/test_report_api.py
+index c7da299..53ebf96 100644
+--- a/apps/api/tests/test_report_api.py
++++ b/apps/api/tests/test_report_api.py
+@@ -226,7 +226,7 @@ def test_each_company_report_only_uses_its_own_records(tmp_path) -> None:
+     assert ford["evidence"][0]["dated"] is False
+     assert ford["outlook"]["trend"]["currentCount"] == 0  # a listing with no publication date is not timed activity
+     # Neither company has records from two independent sources, but both stay listed.
+-    listed = {card["id"]: card["activityState"] for card in get(app, "/companies").json()["companies"]}
++    listed = {card["id"]: card["activityState"] for card in get(app, "/companies").json()["companies"] if card["activeSourceFamilies"]}
+     assert listed == {"general-motors": "No grouped signal yet", "ford": "No grouped signal yet"}
+ 
+ 
+@@ -275,8 +275,8 @@ def test_an_added_company_is_listed_and_matched_by_the_same_rules(tmp_path, monk
+     company_id = post(app, "/companies", params={"name": "Northwind Robotics"}).json()["id"]
+     collect_automotive_universe(database, graph_path=database.with_name(f"{database.stem}-graph.json"), company_ids=[company_id], http=NewCompanySources())
+ 
+-    companies = {card["id"]: card["activityState"] for card in get(app, "/companies").json()["companies"]}
+-    home = {card["id"] for card in get(app, "/discoveries").json()["companies"]}
++    companies = {card["id"]: card["activityState"] for card in get(app, "/companies").json()["companies"] if card["activeSourceFamilies"]}
++    home = {card["id"] for card in get(app, "/discoveries").json()["companies"] if card["activeSourceFamilies"]}
+     report = get(app, f"/companies/{company_id}/report").json()
+ 
+     assert companies == {company_id: "No grouped signal yet"}
+@@ -284,7 +284,7 @@ def test_an_added_company_is_listed_and_matched_by_the_same_rules(tmp_path, monk
+     assert [item["about"] for item in report["evidence"]] == [
+         "The FCC lists experimental grant 0701-EX-CN-2026 for Drone radio test to Northwind Robotics Inc."
+     ]
+-    assert report["forecast"]["headline"].startswith("Northwind Robotics: FCC experimental licensing records is rising, 1 public changes")
++    assert report["forecast"]["headline"] == "No forecast written for Northwind Robotics: no local language model is configured"
+ 
+ 
+ def test_the_home_page_shows_the_latest_forecast_for_each_company(tmp_path) -> None:
+@@ -296,13 +296,13 @@ def test_the_home_page_shows_the_latest_forecast_for_each_company(tmp_path) -> N
+     collect_automotive_universe(database, company_ids=["ford"], model_year=2027, http=FakePublicSources())
+     app = create_app(database_path=database, demo_mode=False, auto_collect=False)
+ 
+-    before = {card["id"]: card["forecast"] for card in get(app, "/discoveries").json()["companies"]}
++    before = {card["id"]: card["forecast"] for card in get(app, "/discoveries").json()["companies"] if card["activeSourceFamilies"]}
+     headline = get(app, "/companies/ford/report").json()["forecast"]["headline"]
+-    after = {card["id"]: card["forecast"] for card in get(app, "/discoveries").json()["companies"]}
++    after = {card["id"]: card["forecast"] for card in get(app, "/discoveries").json()["companies"] if card["activeSourceFamilies"]}
+ 
+     assert before == {"ford": None}
+     assert after["ford"]["headline"] == headline
+-    assert get(app, "/companies").json()["companies"][0]["forecast"]["headline"] == headline
++    assert next(card for card in get(app, "/companies").json()["companies"] if card["id"] == "ford")["forecast"]["headline"] == headline
+     assert isinstance(after["ford"]["score"], int)
+     assert after["ford"]["scoreName"] == "Evidence score"
+ 
+@@ -318,14 +318,54 @@ def test_the_home_page_writes_missing_forecasts_in_the_background(tmp_path) -> N
+     collect_automotive_universe(database, company_ids=["ford"], model_year=2027, http=FakePublicSources())
+     app = create_app(database_path=database, demo_mode=False, auto_collect=False, prepare_forecasts=True)
+ 
+-    first = get(app, "/discoveries").json()["companies"][0]
++    first = next(card for card in get(app, "/discoveries").json()["companies"] if card["id"] == "ford")
+     assert first["forecast"] is None and first["forecastPending"] is True
+     for _ in range(100):
+-        card = get(app, "/discoveries").json()["companies"][0]
++        card = next(card for card in get(app, "/discoveries").json()["companies"] if card["id"] == "ford")
+         if card["forecast"]:
+             break
+         time.sleep(0.05)
+ 
+-    assert card["forecast"]["headline"].startswith("Ford Motor Company")
++    assert card["forecast"]["headline"].startswith("No forecast written for Ford Motor Company")
+     assert isinstance(card["forecast"]["score"], int)
+     assert card["forecastPending"] is False
++
++
++def test_a_company_added_during_a_collection_is_listed_straight_away(tmp_path) -> None:
++    app = create_app(database_path=tmp_path / "live.sqlite", demo_mode=False, auto_collect=False)
++    jobs_state = {"status": "running", "companyId": "general-motors"}
++
++    async def scenario() -> tuple[dict, dict, dict]:
++        transport = httpx.ASGITransport(app=app)
++        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
++            from apps.api import collection_jobs
++
++            # Hold the first collection open so the second company has to wait.
++            release = asyncio.Event()
++
++            async def slow_run(self, company_id):
++                self.state.update(jobs_state)
++                await release.wait()
++
++            original = collection_jobs.CollectionJobs._run
++            collection_jobs.CollectionJobs._run = slow_run
++            try:
++                await client.post("/collection", params={"company_id": "general-motors"})
++                added = (await client.post("/companies", params={"name": "Northwind Robotics"})).json()
++                home = (await client.get("/discoveries")).json()
++                companies = (await client.get("/companies")).json()
++                report = (await client.get(f"/companies/{added['id']}/report")).json()
++                release.set()
++            finally:
++                collection_jobs.CollectionJobs._run = original
++            return home, companies, report
++
++    home, companies, report = asyncio.run(scenario())
++
++    card = next(card for card in home["companies"] if card["name"] == "Northwind Robotics")
++    assert card["collecting"] is True and card["collectionLabel"] == "Waiting to collect"
++    states = {item["name"]: item["activityState"] for item in companies["companies"]}
++    assert states["Northwind Robotics"] == "Waiting to collect"
++    assert states["Ford Motor Company"] == "Not collected yet"
++    assert len(states) == 27
++    assert report["collecting"] is True
+diff --git a/apps/web/app/companies/page.tsx b/apps/web/app/companies/page.tsx
+index d9f1e5f..e6c9a15 100644
+--- a/apps/web/app/companies/page.tsx
++++ b/apps/web/app/companies/page.tsx
+@@ -1,17 +1,19 @@
+ import Link from "next/link";
++import { ForecastRefresher } from "@/components/ForecastRefresher";
+ import { getCompanies } from "@/lib/api";
+ 
+ export default async function CompaniesPage() {
+   const companies = await getCompanies();
+   return (
+     <div className="page">
+-      <div className="page-intro compact-intro"><p className="eyebrow">Tracked companies</p><h1>Companies</h1><p className="lede">Every company with collected public records. Companies whose records point to possible upcoming activity are listed first; the rest show “No grouped signal yet”.</p></div>
++      <div className="page-intro compact-intro"><p className="eyebrow">Tracked companies</p><h1>Companies</h1><p className="lede">Every tracked company. Companies whose records point to possible upcoming activity are listed first; the rest show their score, “No grouped signal yet” or their collection state.</p></div>
++      <ForecastRefresher waiting={companies.some((company) => company.forecastPending || company.collecting)} />
+       <section className="company-table" aria-label="Tracked companies">
+         <div className="table-head"><span>Company</span><span>Current activity</span><span>Latest change</span><span>Sources used</span><span /></div>
+         {companies.map((company) => (
+           <Link href={`/companies/${company.id}`} className="company-row" key={company.id}>
+-            <div className="company-cell"><span className="company-monogram" aria-hidden="true">{company.name.split(/\s+/).slice(0, 2).map((part) => part[0]).join("").toUpperCase()}</span><span><strong>{company.name}</strong><small>{company.forecast?.headline ?? company.industry}</small></span></div>
+-            <span className={`activity-label${company.activityState === "No grouped signal yet" ? " quiet" : ""}`}><i aria-hidden="true" />{company.activityState}{company.activityState === "No grouped signal yet" && company.forecast?.score != null ? ` · ${company.forecast.scoreName ?? "Evidence score"} ${company.forecast.score}/100` : ""}</span>
++            <div className="company-cell"><span className="company-monogram" aria-hidden="true">{company.name.split(/\s+/).slice(0, 2).map((part) => part[0]).join("").toUpperCase()}</span><span><strong>{company.name}</strong><small>{company.forecast?.headline ?? (company.collecting ? company.collectionLabel ?? "Collecting public records" : company.industry)}</small></span></div>
++            <span className={`activity-label${company.collecting || !company.activeSourceFamilies || company.activityState === "No grouped signal yet" ? " quiet" : ""}`}><i aria-hidden="true" />{company.collecting ? company.collectionLabel ?? company.activityState : company.activityState}{!company.collecting && company.activityState === "No grouped signal yet" && company.forecast?.score != null ? ` · ${company.forecast.scoreName ?? "Evidence score"} ${company.forecast.score}/100` : ""}</span>
+             <span>{company.latestMeaningfulEvent}</span>
+             <span>{company.activeSourceFamilies} {company.activeSourceFamilies === 1 ? "public source" : "different public sources"}</span>
+             <span className="row-arrow" aria-hidden="true">→</span>
+diff --git a/apps/web/app/globals.css b/apps/web/app/globals.css
+index 7980d60..a9cc232 100644
+--- a/apps/web/app/globals.css
++++ b/apps/web/app/globals.css
+@@ -346,3 +346,6 @@ pre { max-height: 320px; overflow: auto; padding: 18px; color: #d8ddd9; backgrou
+ .trend-table th, .trend-table td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+ .trend-up { color: #1f7a4d; font-weight: 650; } .trend-down { color: #a23b2a; font-weight: 650; }
+ .trend-years { font-size: 13px; color: #5f6368; margin-top: 8px; }
++
++.coverage-empty { color: var(--muted, #6b6b73); }
++.provisional-note { background: #fff4d6; border-left: 3px solid #c98a00; padding: 6px 10px; font-size: 0.9rem; margin: 0 0 12px; }
+diff --git a/apps/web/app/page.tsx b/apps/web/app/page.tsx
+index 2baf0e8..f04161e 100644
+--- a/apps/web/app/page.tsx
++++ b/apps/web/app/page.tsx
+@@ -1,7 +1,16 @@
+ import Link from "next/link";
+ import { LiveCollection } from "@/components/LiveCollection";
+ import { CompanySearch } from "@/components/CompanySearch";
++import { ForecastRefresher } from "@/components/ForecastRefresher";
+ import { getDiscoveries } from "@/lib/api";
++import type { Company } from "@/lib/types";
++
++function forecastLine(company: Company): string {
++  if (company.forecast?.headline) return company.forecast.headline;
++  if (company.collecting) return company.collectionLabel ?? "Collecting public records";
++  if (!company.activeSourceFamilies) return company.activityState;
++  return "The local model is writing the forecast";
++}
+ 
+ export default async function OverviewPage() {
+   const data = await getDiscoveries();
+@@ -20,6 +29,7 @@ export default async function OverviewPage() {
+         </div>
+       </div>
+ 
++      <ForecastRefresher waiting={data.companies.some((company) => company.forecastPending || company.collecting)} />
+       <CompanySearch />
+       <LiveCollection mode={data.mode} />
+ 
+@@ -33,15 +43,15 @@ export default async function OverviewPage() {
+           if (!ranking) return <Link href={`/companies/${company.id}`} className="signal-row quiet" key={company.id}>
+             <div className="company-monogram" aria-hidden="true">{company.name.split(/\s+/).slice(0, 2).map((part) => part[0]).join("").toUpperCase()}</div>
+             <div className="signal-company"><strong>{company.name}</strong><span>{company.industry}</span></div>
+-            <div className="signal-change"><span className="column-label">Forecast</span><strong>{company.forecast?.headline ?? "The local model is writing the forecast; refresh shortly"}</strong></div>
+-            <div className="signal-meaning"><span className="column-label">Estimated likelihood</span><strong>{company.forecast?.score != null ? `${company.forecast.score}/100 · ${company.forecast.band}` : "Scoring the records"}</strong><span className="source-line">{company.forecast?.scoreName ?? "Evidence score"} from records in {company.activeSourceFamilies} public {company.activeSourceFamilies === 1 ? "source" : "sources"}; no grouped signal yet</span></div>
++            <div className="signal-change"><span className="column-label">Forecast</span><strong>{forecastLine(company)}</strong></div>
++            <div className="signal-meaning"><span className="column-label">Estimated likelihood</span><strong>{company.forecast?.score != null ? `${company.forecast.score}/100 · ${company.forecast.band}${company.forecast.provisional ? " (provisional)" : ""}` : company.activeSourceFamilies ? "Scoring the records" : "Scored once records arrive"}</strong><span className="source-line">{company.collecting ? (company.activeSourceFamilies ? `${company.collectionLabel ?? "Collecting"}; records so far in ${company.activeSourceFamilies} public ${company.activeSourceFamilies === 1 ? "source" : "sources"}` : "No records collected yet") : company.activeSourceFamilies ? `${company.forecast?.scoreName ?? "Evidence score"} from records in ${company.activeSourceFamilies} public ${company.activeSourceFamilies === 1 ? "source" : "sources"}; no grouped signal yet` : "No records collected yet"}</span></div>
+             <div className="investigate-link">Open outlook <span aria-hidden="true">→</span></div>
+           </Link>;
+           return <Link href={`/companies/${company.id}`} className="signal-row" key={company.id}>
+             <div className="company-monogram" aria-hidden="true">{company.name.split(/\s+/).slice(0, 2).map((part) => part[0]).join("").toUpperCase()}</div>
+             <div className="signal-company"><strong>{company.name}</strong><span>{company.industry} · priority {String(index + 1).padStart(2, "0")}</span></div>
+-            <div className="signal-change"><span className="column-label">Forecast</span><strong>{company.forecast?.headline ?? "The local model is writing the forecast; refresh shortly"}</strong><span className="source-line">Records from {ranking.independentSources} different public sources</span></div>
+-            <div className="signal-meaning"><span className="column-label">Estimated likelihood</span><strong>{ranking.signalStrength ? `${ranking.signalStrength.overall}/100 · ${ranking.signalStrength.label}` : "Check the records"}</strong><span className="source-line">{ranking.baselineReady ? "Compared with past activity" : "Still collecting enough history"}</span></div>
++            <div className="signal-change"><span className="column-label">Forecast</span><strong>{forecastLine(company)}</strong><span className="source-line">Records from {ranking.independentSources} different public sources</span></div>
++            <div className="signal-meaning"><span className="column-label">Estimated likelihood</span><strong>{company.collecting ? company.forecast?.score != null ? `${company.forecast.score}/100 · ${company.forecast.band} (provisional)` : "Scored when its checks finish" : ranking.signalStrength ? `${ranking.signalStrength.overall}/100 · ${ranking.signalStrength.label}` : "Check the records"}</strong><span className="source-line">{ranking.baselineReady ? "Compared with past activity" : "Still collecting enough history"}</span></div>
+             <div className="investigate-link">Open outlook <span aria-hidden="true">→</span></div>
+           </Link>;
+         })}
+diff --git a/apps/web/components/ForecastRefresher.tsx b/apps/web/components/ForecastRefresher.tsx
+new file mode 100644
+index 0000000..cdc28dd
+--- /dev/null
++++ b/apps/web/components/ForecastRefresher.tsx
+@@ -0,0 +1,15 @@
++"use client";
++
++import { useEffect } from "react";
++import { useRouter } from "next/navigation";
++
++// Reloads the page data while the local model is still writing forecasts, so cards fill in by themselves.
++export function ForecastRefresher({ waiting }: { waiting: boolean }) {
++  const router = useRouter();
++  useEffect(() => {
++    if (!waiting) return;
++    const timer = setInterval(() => router.refresh(), 5000);
++    return () => clearInterval(timer);
++  }, [waiting, router]);
++  return null;
++}
+diff --git a/apps/web/components/OutlookPanel.tsx b/apps/web/components/OutlookPanel.tsx
+index db655e7..ab3ea8f 100644
+--- a/apps/web/components/OutlookPanel.tsx
++++ b/apps/web/components/OutlookPanel.tsx
+@@ -4,10 +4,20 @@ import type { Report } from "@/lib/types";
+ 
+ export function OutlookPanel({ report }: { report: Report }) {
+   const { outlook } = report;
++  if (report.collecting) return (
++    <section className="outlook-panel" aria-labelledby="outlook-heading">
++      <div className="outlook-facts">
++        <p className="eyebrow">Outlook</p>
++        <h2 id="outlook-heading">{outlook.text.headline}</h2>
++        <p>{outlook.text.summary}</p>
++      </div>
++    </section>
++  );
+   return (
+     <section className="outlook-panel" aria-labelledby="outlook-heading">
+       <div className="outlook-facts">
+         <p className="eyebrow">Outlook</p>
++        {report.provisional && <p className="provisional-note">{report.provisional}</p>}
+         <h2 id="outlook-heading">{outlook.text.headline}</h2>
+         <dl>
+           <div><dt>Estimated likelihood</dt><dd><span className="likelihood-band">{outlook.likelihood.score == null ? outlook.likelihood.band : `${outlook.likelihood.band} · ${outlook.likelihood.score}/100`}</span>{outlook.text.likelihood}</dd></div>
+@@ -18,10 +28,15 @@ export function OutlookPanel({ report }: { report: Report }) {
+         {outlook.trend.history.length > 0 && <div className="outlook-trends">
+           <h3>Activity over time</h3>
+           <ActivityChart data={{ historicalAverage: outlook.trend.historicalAverage ?? 0, history: outlook.trend.history.map((point, index, all) => ({ ...point, current: index === all.length - 1 })) }} />
+-          {!!outlook.trend.bySource?.length && <table className="trend-table"><thead><tr><th>Source</th><th>Last 12 months</th><th>12 months before</th><th>Trend</th><th>Latest</th></tr></thead>
+-            <tbody>{outlook.trend.bySource.map((row) => <tr key={row.source}><td>{row.source}</td><td>{row.last12Months}</td><td>{row.previous12Months}</td><td className={`trend-${row.change}`}>{row.change === "up" ? "Rising" : row.change === "down" ? "Falling" : "Steady"}</td><td>{row.latest}</td></tr>)}</tbody></table>}
++          {!!outlook.trend.bySource?.length && <table className="trend-table"><thead><tr><th>Source</th><th>Last 6 months</th><th>6 months before</th><th>Trend</th><th>Latest</th></tr></thead>
++            <tbody>{outlook.trend.bySource.map((row) => <tr key={row.source}><td>{row.source}</td><td>{row.recent}</td><td>{row.earlier}</td><td className={`trend-${row.change}`}>{row.change === "up" ? "Rising" : row.change === "down" ? "Falling" : "Steady"}</td><td>{row.latest}</td></tr>)}</tbody></table>}
+           {!!outlook.trend.byYear?.length && <p className="trend-years">Public changes by year: {outlook.trend.byYear.map((row) => `${row.year} ${row.count}`).join(" · ")}</p>}
+         </div>}
++        {!!outlook.coverage?.length && <div className="outlook-trends">
++          <h3>Sources checked</h3>
++          <table className="trend-table"><thead><tr><th>Source</th><th>Result of the latest collection</th></tr></thead>
++            <tbody>{outlook.coverage.map((row) => <tr key={row.sourceId}><td>{row.source}</td><td className={row.found ? undefined : "coverage-empty"}>{row.status}</td></tr>)}</tbody></table>
++        </div>}
+         <p className="outlook-caveat">{outlook.text.caveat}{outlook.text.note ? ` ${outlook.text.note}` : ""}</p>
+       </div>
+       <div className="outlook-narrative">
+diff --git a/apps/web/components/OutlookView.tsx b/apps/web/components/OutlookView.tsx
+index d133fc3..389d103 100644
+--- a/apps/web/components/OutlookView.tsx
++++ b/apps/web/components/OutlookView.tsx
+@@ -19,7 +19,7 @@ export function OutlookView({ report }: { report: Report }) {
+       <main className="investigation-content">
+         <section className="source-rail" aria-label="Collection"><LiveCollection companyId={report.profileId} mode={report.mode} /></section>
+         <OutlookPanel report={report} />
+-        {report.scoring.dimensions.length > 0 && <section className="strength-section"><div className="strength-score"><span>{report.scoring.name ?? "Signal strength"}</span><strong>{report.scoring.overall ?? "—"}<small>/100</small></strong><p>{report.scoring.label}</p></div><div className="strength-dimensions">{report.scoring.dimensions.map((d) => <div className="strength-row" key={d.label}><span>{d.label}</span><div className="strength-track"><i style={{ width: `${d.score ?? 0}%` }} /></div><strong>{d.score ?? "—"}</strong><small>{d.detail}</small></div>)}</div></section>}
++        {!report.collecting && report.scoring.dimensions.length > 0 && <section className="strength-section"><div className="strength-score"><span>{report.scoring.name ?? "Signal strength"}</span><strong>{report.scoring.overall ?? "—"}<small>/100</small></strong><p>{report.scoring.label}</p></div><div className="strength-dimensions">{report.scoring.dimensions.map((d) => <div className="strength-row" key={d.label}><span>{d.label}</span><div className="strength-track"><i style={{ width: `${d.score ?? 0}%` }} /></div><strong>{d.score ?? "—"}</strong><small>{d.detail}</small></div>)}</div></section>}
+         <EvidenceTable report={report} />
+         <footer className="investigation-footer"><strong>About this outlook</strong><p>{report.disclaimer}</p><div className="report-links"><a href={reportUrl(report.profileId)} target="_blank" rel="noreferrer">Open outlook report <span aria-hidden="true">↗</span></a><a href={reportUrl(report.profileId, "pdf")} download>Download PDF</a><a href={reportUrl(report.profileId, "docx")} download>Download Word</a></div></footer>
+       </main>
+diff --git a/apps/web/lib/types.ts b/apps/web/lib/types.ts
+index cf2cc62..254e6f5 100644
+--- a/apps/web/lib/types.ts
++++ b/apps/web/lib/types.ts
+@@ -94,9 +94,12 @@ export type Company = {
+   recentEvents?: number;
+   rankScore?: number;
+   // The latest outlook headline written for this company (by the local model unless source is "rules").
+-  forecast?: { headline: string; source: string; generatedAt: string; score?: number | null; band?: string; scoreName?: string } | null;
++  forecast?: { headline: string; source: string; generatedAt: string; score?: number | null; band?: string; scoreName?: string; provisional?: boolean } | null;
+   // True while the local model is writing forecasts for companies that have none yet.
+   forecastPending?: boolean;
++  collecting?: boolean;
++  // "Collecting public records" or "Waiting to collect" while its collection has not finished.
++  collectionLabel?: string | null;
+ };
+ 
+ export type DiscoveryResponse = {
+@@ -147,6 +150,8 @@ export type Report = {
+   outlook: {
+     hasSignal: boolean;
+     possibleProject: string;
++    // What each source found for this company in its latest collection.
++    coverage?: Array<{ sourceId: string; source: string; status: string; found: number; checkedAt: string }>;
+     // Every sentence here is written by the local model; source "rules" marks the fallback.
+     text: { headline: string; summary: string; likelihood: string; trend: string; stage: string; watchFor: string[]; caveat: string; source: string; note?: string };
+     likelihood: { band: string; score: number | null; meaning: string };
+@@ -155,7 +160,7 @@ export type Report = {
+       summary: string;
+       historicalAverage?: number;
+       history: Array<{ period: string; count: number }>;
+-      bySource?: Array<{ source: string; last12Months: number; previous12Months: number; change: "up" | "down" | "same"; latest: string; total: number }>;
++      bySource?: Array<{ source: string; recent: number; earlier: number; change: "up" | "down" | "same"; latest: string; total: number }>;
+       byYear?: Array<{ year: number; count: number }>;
+     };
+     stage: { summary: string };
+@@ -166,6 +171,10 @@ export type Report = {
+   };
+   narrativeParagraphs: string[];
+   narrativeMode: string;
++  // True while a collection for this company is still running: no forecast or score yet.
++  collecting?: boolean;
++  // Set while the company's checks are still running: the report uses the records collected so far.
++  provisional?: string;
+   descriptionMode?: string;
+   recordCount?: number;
+   scoring: {
+diff --git a/packages/collectors/signalmap_collectors/adapters/public_records.py b/packages/collectors/signalmap_collectors/adapters/public_records.py
+index c90cdbd..0e01d48 100644
+--- a/packages/collectors/signalmap_collectors/adapters/public_records.py
++++ b/packages/collectors/signalmap_collectors/adapters/public_records.py
+@@ -71,6 +71,11 @@ class FederalRegisterAdapter:
+         }
+         if checkpoint:
+             params["conditions[publication_date][gte]"] = checkpoint[:10]
++        else:
++            # First collection: the newest documents of the last year (older ones are not kept),
++            # not the oldest ones, which for a large company date back decades.
++            params["order"] = "newest"
++            params["conditions[publication_date][gte]"] = (datetime.now(timezone.utc) - timedelta(days=365)).date().isoformat()
+         result = self.http.get_json(
+             f"https://www.federalregister.gov/api/v1/documents.json?{urlencode(params)}"
+         )
+diff --git a/packages/collectors/signalmap_collectors/automotive_live.py b/packages/collectors/signalmap_collectors/automotive_live.py
+index f8d043e..3aefe01 100644
+--- a/packages/collectors/signalmap_collectors/automotive_live.py
++++ b/packages/collectors/signalmap_collectors/automotive_live.py
+@@ -2,7 +2,8 @@
+ 
+ from __future__ import annotations
+ 
+-from collections.abc import Callable, Collection
++import re
++from collections.abc import Callable, Collection, Mapping
+ from datetime import datetime, timedelta, timezone
+ from pathlib import Path
+ from threading import Event
+@@ -17,7 +18,7 @@ from .adapters import (
+     SecFilingAdapter,
+     WebsiteRegistrationAdapter,
+ )
+-from .company_graph import load_automotive_graph
++from .company_graph import CompanyEntity, load_automotive_graph
+ from .http import JsonHttpClient
+ from .pipeline import run_adapter
+ from .store import EvidenceStore
+@@ -29,6 +30,31 @@ SEC_CIKS = {
+     "pfizer": "78003", "bhp": "811809", "nextera-energy": "753308",
+ }
+ 
++# The SEC's public list of filers, used to find the CIK of a company added by name.
++SEC_TICKERS_URL = "https://www.sec.gov/files/company_tickers.json"
++LEGAL_SUFFIXES = frozenset({"the", "inc", "incorporated", "corp", "corporation", "co", "company", "ltd", "limited", "plc", "llc", "sa", "ag", "nv", "se", "de"})
++
++
++def find_sec_cik(company: CompanyEntity, listing: Any) -> str | None:
++    """Find a company's SEC filer number by its name in the SEC's list, or None when it is not there."""
++    wanted = {_core_name(name) for name in (company.canonical_name, *company.legal_names)} - {""}
++    rows = listing.values() if isinstance(listing, Mapping) else []
++    for row in rows:
++        if isinstance(row, Mapping) and _core_name(str(row.get("title") or "")) in wanted:
++            return str(row.get("cik_str") or "") or None
++    return None
++
++
++def _sec_listing(http: JsonHttpClient) -> Any:
++    try:
++        return http.get_json(SEC_TICKERS_URL)
++    except (OSError, TypeError, ValueError):
++        return {}
++
++
++def _core_name(name: str) -> str:
++    return " ".join(word for word in re.findall(r"[a-z0-9]+", name.casefold()) if word not in LEGAL_SUFFIXES)
++
+ 
+ def collect_general_motors(database: str | Path) -> dict[str, Any]:
+     """Use the same configured source plan as broad collection."""
+@@ -55,29 +81,48 @@ def collect_automotive_universe(
+     # A company refresh must not advance the feed cursor for other companies.
+     fcc.checkpoint_key = f"{fcc.source_id}:companies:{','.join(sorted(company.company_id for company in graph))}"
+     adapters = [(None, fcc)]
++    sec_listing: Any = None
++    # Sources that cannot cover a company are reported, so the outlook can say which ones.
++    not_covered: list[dict[str, Any]] = []
+     for company in graph:
+         lanes = []
+         for make in company.nhtsa_makes:
+             lanes.append(NhtsaModelsAdapter(make, model_year, entity_ref=company.entity_ref, http=http))
++        if not company.nhtsa_makes:
++            not_covered.append({"companyId": company.company_id, "sourceId": "us_nhtsa_vpic", "status": "not available", "reason": "No NHTSA vehicle make is known for this company"})
+         for domain in company.domains:
+             lanes.append(CertificateTransparencyAdapter(domain, entity_ref=company.entity_ref, http=http))
+             lanes.append(WebsiteRegistrationAdapter(domain, entity_ref=company.entity_ref, http=http))
++        if not company.domains:
++            for source_id in ("global_certificate_transparency", "global_domain_rdap"):
++                not_covered.append({"companyId": company.company_id, "sourceId": source_id, "status": "not available", "reason": "No website was given for this company"})
+         lanes.append(FederalRegisterAdapter(company.canonical_name, entity_ref=company.entity_ref, http=http))
+         cik = SEC_CIKS.get(company.company_id)
++        if cik is None:
++            sec_listing = _sec_listing(http or JsonHttpClient()) if sec_listing is None else sec_listing
++            cik = find_sec_cik(company, sec_listing)
+         if cik:
+             for source_id, forms in (
+                 ("us_sec_registration", ("S-1", "S-1/A", "F-1", "F-1/A")),
+-                ("us_sec_proxy", ("8-K", "8-K/A", "PREM14A", "DEFM14A", "DEF 14A", "SC TO-T", "SC 14D9")),
++                # 6-K is the current report of companies based outside the US (for example Toyota).
++                ("us_sec_proxy", ("8-K", "8-K/A", "6-K", "PREM14A", "DEFM14A", "DEF 14A", "SC TO-T", "SC 14D9")),
+             ):
+                 lanes.append(SecFilingAdapter(
+                     cik=cik, company_name=company.canonical_name, forms=forms,
+                     source_id=source_id, entity_ref=company.entity_ref, http=http,
+                 ))
++        else:
++            for source_id in ("us_sec_registration", "us_sec_proxy"):
++                not_covered.append({"companyId": company.company_id, "sourceId": source_id, "status": "not available", "reason": "No SEC filer was found under this company name"})
+         if company.industry == "Pharmaceuticals":
+             sponsor = company.brands[0] if company.brands else company.canonical_name
+             lanes.append(ClinicalTrialsGovAdapter(sponsor, entity_ref=company.entity_ref, http=http))
+         adapters.extend((company.company_id, adapter) for adapter in lanes)
+ 
++    lanes_left = {company.company_id: 0 for company in graph}
++    for company_id, _ in adapters:
++        if company_id is not None:
++            lanes_left[company_id] += 1
+     results: list[dict[str, Any]] = []
+     with EvidenceStore(database) as store:
+         for company_id, adapter in adapters:
+@@ -87,6 +132,17 @@ def collect_automotive_universe(
+                 on_progress({"completed": len(results), "total": len(adapters), "companyId": company_id, "sourceId": adapter.source_id})
+             result = _collect(adapter, store)
+             results.append({**result, "companyId": company_id})
++            if company_id is not None:
++                lanes_left[company_id] -= 1
++                if lanes_left[company_id] == 0 and on_progress:
++                    # This company's own checks are done; its outlook can be written now.
++                    on_progress({
++                        "completed": len(results), "total": len(adapters), "finishedCompany": company_id,
++                        "companyResults": [
++                            *(item for item in results if item["companyId"] == company_id),
++                            *(item for item in not_covered if item["companyId"] == company_id),
++                        ],
++                    })
+         cutoff = (datetime.now(timezone.utc) - timedelta(days=365)).isoformat().replace("+00:00", "Z")
+         pruned = store.prune_before(cutoff)
+         failed = sum(result["status"] == "failed" for result in results)
+@@ -96,6 +152,7 @@ def collect_automotive_universe(
+             "status": "failed" if not results or failed == len(results) else "partial" if failed else "ok",
+             "canonicalCompanies": len(graph),
+             "results": results,
++            "notCovered": not_covered,
+             "retention": {"days": 365, "oldObservationsRemoved": pruned},
+             "store": store.summary(),
+             "sourceHealth": store.source_health(),
+diff --git a/packages/collectors/tests/test_company_matching.py b/packages/collectors/tests/test_company_matching.py
+index bdd2cf0..b38d1e0 100644
+--- a/packages/collectors/tests/test_company_matching.py
++++ b/packages/collectors/tests/test_company_matching.py
+@@ -43,3 +43,21 @@ def test_records_saved_by_older_collectors_are_rechecked() -> None:
+     assert matches_company(stored("us_fcc_experimental", "Ford Motor Company"), GRAPH)
+     # Domain and name-searched sources are left as they are.
+     assert matches_company(stored("global_certificate_transparency", "ford.com"), GRAPH)
++
++
++def test_a_company_added_by_name_is_found_in_the_sec_list() -> None:
++    from packages.collectors.signalmap_collectors.automotive_live import find_sec_cik
++    from packages.collectors.signalmap_collectors.company_graph import CompanyEntity
++
++    listing = {
++        "0": {"cik_str": 1094517, "ticker": "TM", "title": "TOYOTA MOTOR CORP/"},
++        "1": {"cik_str": 37996, "ticker": "F", "title": "FORD MOTOR CO"},
++        "2": {"cik_str": 1, "ticker": "TMX", "title": "Toyota Motor Credit Corp"},
++    }
++
++    def company(name: str) -> CompanyEntity:
++        return CompanyEntity(name.lower().replace(" ", "-"), name, (name,), (name,), (), ())
++
++    assert find_sec_cik(company("Toyota Motor Corporation"), listing) == "1094517"
++    assert find_sec_cik(company("Ford Motor Company"), listing) == "37996"
++    assert find_sec_cik(company("Northwind Robotics"), listing) is None
+diff --git a/packages/reporting/README.md b/packages/reporting/README.md
+index c2527bb..793c2d4 100644
+--- a/packages/reporting/README.md
++++ b/packages/reporting/README.md
+@@ -42,7 +42,7 @@ Settings (all optional):
+ | `SIGNALMAP_LLM_MODEL` | `qwen2.5:14b-instruct-q6_K` | model name as the server knows it |
+ | `SIGNALMAP_LLM_API_KEY` | none | only for servers that require one |
+ | `SIGNALMAP_LLM_TIMEOUT` | `120` | seconds per model request |
+-| `SIGNALMAP_LLM_MAX_CALLS` | `500` | cap on model calls per API process; answers are cached per prompt |
++| `SIGNALMAP_LLM_MAX_CALLS` | `5000` | cap on model calls per API process; answers are cached per prompt |
+ 
+ In PowerShell, for example: `$env:SIGNALMAP_LLM_MODEL = "qwen2.5:7b"` before starting the API.
+ 
+diff --git a/packages/reporting/reporting/documents.py b/packages/reporting/reporting/documents.py
+index d913405..4c958b8 100644
+--- a/packages/reporting/reporting/documents.py
++++ b/packages/reporting/reporting/documents.py
+@@ -36,6 +36,7 @@ def report_blocks(report: Mapping[str, Any]) -> list[Block]:
+     blocks = [
+         Block("title", f"SignalMap outlook: {report['companyName']}"),
+         Block("meta", f"Generated {report['generatedAt'][:16].replace('T', ' ')} UTC · records from {report['windowStart'][:10]} to {report['windowEnd'][:10]} · {report.get('datasetLabel') or 'public records'}"),
++        *([Block("note", report["provisional"])] if report.get("provisional") else []),
+         Block("forecast", forecast["paragraph"], items=(forecast["title"], forecast["headline"], forecast.get("note", ""))),
+         Block("quote", report["disclaimer"]),
+         Block("heading", "Outlook"),
+@@ -73,8 +74,8 @@ def report_blocks(report: Mapping[str, Any]) -> list[Block]:
+     if trend.get("bySource"):
+         blocks += [
+             Block("subheading", "Trends by source"),
+-            Block("table", headers=("Source", "Last 12 months", "12 months before", "Trend", "Latest"), widths=(36, 16, 18, 12, 18), rows=[
+-                (row["source"], str(row["last12Months"]), str(row["previous12Months"]), {"up": "Rising", "down": "Falling"}.get(row["change"], "Steady"), row["latest"])
++            Block("table", headers=("Source", "Last 6 months", "6 months before", "Trend", "Latest"), widths=(36, 16, 18, 12, 18), rows=[
++                (row["source"], str(row["recent"]), str(row["earlier"]), {"up": "Rising", "down": "Falling"}.get(row["change"], "Steady"), row["latest"])
+                 for row in trend["bySource"]
+             ]),
+         ]
+@@ -85,6 +86,13 @@ def report_blocks(report: Mapping[str, Any]) -> list[Block]:
+                 tuple(str(row["count"]) for row in trend["byYear"]),
+             ]),
+         ]
++    if outlook.get("coverage"):
++        blocks += [
++            Block("subheading", "Sources checked"),
++            Block("table", headers=("Source", "Result of the latest collection"), widths=(40, 60), rows=[
++                (row["source"], row["status"]) for row in outlook["coverage"]
++            ]),
++        ]
+ 
+     blocks.append(Block("heading", f"All evidence ({len(report['evidence'])})"))
+     if report.get("recordCount", 0) > len(report["evidence"]):
+diff --git a/packages/reporting/reporting/export.py b/packages/reporting/reporting/export.py
+index 09b2f43..c2be274 100644
+--- a/packages/reporting/reporting/export.py
++++ b/packages/reporting/reporting/export.py
+@@ -34,6 +34,7 @@ def to_markdown(report: Mapping[str, Any]) -> str:
+         "",
+         f"Generated {report['generatedAt']} · records published {report['windowStart'][:10]} to {report['windowEnd'][:10]} · {report.get('datasetLabel') or 'public records'}",
+         "",
++        *([f"**{report['provisional']}**", ""] if report.get("provisional") else []),
+         "## Outlook",
+         "",
+         f"**{report['forecast']['headline']}**",
+@@ -165,6 +166,7 @@ sup a{{text-decoration:none}} td{{word-break:break-word}}
+ </style></head><body>
+ <h1>{escape(title)}</h1>
+ <p class="meta">Generated {escape(report["generatedAt"])} · records published {escape(report["windowStart"][:10])} to {escape(report["windowEnd"][:10])} · {escape(report.get("datasetLabel") or "public records")}</p>
++{f'<p class="disclaimer"><strong>{escape(report["provisional"])}</strong></p>' if report.get("provisional") else ""}
+ <p class="disclaimer"><strong>Estimate, not advice.</strong> {disclaimer}</p>
+ <section class="outlook"><dl>
+ <dt>Possible upcoming project</dt><dd>{escape(text["headline"])}</dd>
+diff --git a/packages/reporting/reporting/llm.py b/packages/reporting/reporting/llm.py
+index 672eb5f..da78144 100644
+--- a/packages/reporting/reporting/llm.py
++++ b/packages/reporting/reporting/llm.py
+@@ -18,7 +18,7 @@ Environment:
+ - ``SIGNALMAP_LLM_MODEL``: default ``qwen2.5:14b-instruct-q6_K``.
+ - ``SIGNALMAP_LLM_API_KEY``: only for servers that require one.
+ - ``SIGNALMAP_LLM_TIMEOUT``: seconds per request, default 120.
+-- ``SIGNALMAP_LLM_MAX_CALLS``: cap on model calls per process, default 500.
++- ``SIGNALMAP_LLM_MAX_CALLS``: cap on model calls per process, default 5000.
+ """
+ 
+ from __future__ import annotations
+@@ -163,6 +163,6 @@ def complete_from_env(environ: Mapping[str, str] = os.environ, *, post: Post = h
+         timeout=float(environ.get("SIGNALMAP_LLM_TIMEOUT") or 120),
+         post=post,
+     )
+-    max_calls = int(environ.get("SIGNALMAP_LLM_MAX_CALLS") or 500)
++    max_calls = int(environ.get("SIGNALMAP_LLM_MAX_CALLS") or 5000)
+     # Failures are not cached, so a server started later is picked up.
+     return cached_and_capped(fail_fast(complete), max_calls=max_calls)
+diff --git a/packages/reporting/reporting/narrative.py b/packages/reporting/reporting/narrative.py
+index 1857221..92870b2 100644
+--- a/packages/reporting/reporting/narrative.py
++++ b/packages/reporting/reporting/narrative.py
+@@ -188,8 +188,8 @@ def write_outlook_text(
+     for _ in range(2):
+         try:
+             answer = complete(prompt).strip()
+-        except Exception:  # noqa: BLE001 - any model failure falls back to rules
+-            return None, "the local language model could not be reached"
++        except Exception as error:  # noqa: BLE001 - any model failure falls back to rules
++            return None, f"the local language model could not be used ({error})"
+         text, problem = _read_outlook_answer(answer, company, outlook, records)
+         if text is not None:
+             return text, ""
+@@ -244,20 +244,34 @@ def _outlook_problem(company: str, outlook: Mapping[str, Any], text: Mapping[str
+     if isinstance(score, (int, float)) and str(score) not in text["likelihood"]:
+         return "the likelihood did not use the computed score"
+     trend = outlook.get("trend") or {}
+-    if trend.get("currentCount") is not None and str(trend["currentCount"]) not in text["trend"]:
++    if trend.get("currentCount") is not None and not _mentions(text["trend"], trend["currentCount"]):
+         return "the trend did not use the computed count"
+     stage = outlook.get("stage") or {}
+-    if stage.get("keyRecords") and not all(str(stage[key]) in text["stage"] for key in ("preconditionRecords", "keyRecords")):
++    if stage.get("keyRecords") and not _mentions(text["stage"], stage["preconditionRecords"]):
+         return "the stage did not use the computed record counts"
+     if not stage.get("preconditionRecords") and LATE_STAGE_WORDS.search(text["stage"]):
+         return "the stage called it far along although none of the records is a kind that usually comes before a launch"
+     return ""
+ 
+ 
++NUMBER_WORDS = ("zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve")
++
++
++def _mentions(text: str, number: int) -> bool:
++    """True when the text gives the number as digits or as a word ("1", "one"; "0", "no", "none")."""
++    words = {str(number)}
++    if 0 <= number < len(NUMBER_WORDS):
++        words.add(NUMBER_WORDS[number])
++    if number == 0:
++        words |= {"no", "none"}
++    found = set(re.findall(r"[a-z]+|\d+", text.casefold()))
++    return bool(words & found)
++
++
+ def build_outlook_prompt(company: str, outlook: Mapping[str, Any], records: Sequence[Mapping[str, Any]]) -> str:
+     lines = "\n".join(
+         f"[{record['number']}] {record['sourceLabel']}, {_when(record, 'published ')}: {record['about']}"
+-        + (f" (this kind of record {record['timing']})" if record.get("timing") else "")
++        + (f" (this {'record' if record['timing'].startswith('is more than') else 'kind of record'} {record['timing']})" if record.get("timing") else "")
+         + (f" (the latest of {record['repeats']} records with the same wording; a routine filing, not evidence of a specific product)" if record.get("repeats") else "")
+         for record in records
+     )
+@@ -267,11 +281,11 @@ def build_outlook_prompt(company: str, outlook: Mapping[str, Any], records: Sequ
+         "These key records come from different public sources around the same time."
+         if outlook.get("hasSignal") else
+         "No two independent sources changed in the same 30 days. Base the forecast on the trends by source over "
+-        "the last two years and on the records below (the latest distinct records, source by source), and "
++        "the last 12 months and on the records below (the latest distinct records, source by source), and "
+         "present it as a lower-confidence estimate."
+     )
+     by_source = "\n".join(
+-        f"- {row['source']}: {row['last12Months']} public changes in the last 12 months, {row['previous12Months']} in the 12 months before, latest {row['latest']}"
++        f"- {row['source']}: {row['recent']} public changes in the last 6 months, {row['earlier']} in the 6 months before, latest {row['latest']}"
+         for row in trend.get("bySource") or []
+     ) or "- none"
+     by_year = ", ".join(f"{row['year']}: {row['count']}" for row in trend.get("byYear") or [])
+@@ -285,6 +299,7 @@ def build_outlook_prompt(company: str, outlook: Mapping[str, Any], records: Sequ
+         f"\nSource types of the records below: {', '.join(sorted({str(record['sourceLabel']) for record in records}))}"
+         f"\nPublic changes per year: {by_year}"
+         f"\nTrends by source:\n{by_source}"
++        + _coverage_facts(outlook)
+     )
+     return (
+         f"You write the outlook section of a report on {company}, estimating its likely upcoming project from public records.\n\n"
+@@ -294,8 +309,8 @@ def build_outlook_prompt(company: str, outlook: Mapping[str, Any], records: Sequ
+         '"summary": two or three sentences with the key evidence, citing record numbers like [1] or [2][3]. Cite only records that '
+         'support the headline; do not cite routine filings as evidence of a specific product.\n'
+         '"likelihood": one sentence on how likely this is, giving the score as N/100.\n'
+-        '"trend": two sentences on the activity trend: the last 30 days against the usual month, and which sources are rising or falling over the last 12 months, using the counts above.\n'
+-        '"stage": one sentence on how far along this looks, giving both record counts above. Records of a kind that usually comes '
++        '"trend": two sentences on the activity trend: the last 30 days against the usual month, and which sources are rising or falling (the last 6 months against the 6 before), using the counts above.\n'
++        '"stage": one sentence on how far along this looks, giving both record counts above as digits (for example "1 of 4 records"). Records of a kind that usually comes '
+         'before a launch point to an early, pre-launch stage; when none of them is that kind, do not call it advanced or close to launch.\n'
+         '"watchFor": a list of two or three specific public records that would confirm it next.\n'
+         '"caveat": one sentence noting this is an estimate from public records that the company has not announced.\n\n'
+@@ -345,9 +360,16 @@ def build_prompt(
+     )
+ 
+ 
++def _coverage_facts(outlook: Mapping[str, Any]) -> str:
++    rows = [row for row in outlook.get("coverage") or [] if row.get("found") == 0]
++    if not rows:
++        return ""
++    return "\nSources that found nothing for this company (say so if it matters):\n" + "\n".join(f"- {row['source']}: {row['status']}" for row in rows)
++
++
+ def _by_source_line(outlook: Mapping[str, Any]) -> str:
+     rows = (outlook.get("trend") or {}).get("bySource") or []
+-    return "; ".join(f"{row['source']} {row['last12Months']} (year before {row['previous12Months']})" for row in rows) or "none"
++    return "; ".join(f"{row['source']} {row['recent']} in the last 6 months ({row['earlier']} in the 6 before)" for row in rows) or "none"
+ 
+ 
+ def _text(value: Any) -> str:
+diff --git a/packages/reporting/reporting/outlook.py b/packages/reporting/reporting/outlook.py
+index be2788e..2321d0e 100644
+--- a/packages/reporting/reporting/outlook.py
++++ b/packages/reporting/reporting/outlook.py
+@@ -115,35 +115,53 @@ def _trend(baseline: Mapping[str, Any]) -> dict[str, Any]:
+ 
+ 
+ def _by_source(timed: Sequence[tuple[datetime, str]], now: datetime) -> list[dict[str, Any]]:
+-    """For each source: public changes in the last 12 months, the 12 months before, and the latest one."""
+-    year_ago, two_years_ago = now - timedelta(days=365), now - timedelta(days=730)
++    """For each source: public changes in the last 6 months, the 6 months before, and the latest one.
++
++    Collection keeps records published in the last year (the team's retention
++    rule), so the comparison is between the two halves of that year.
++    """
++    half_ago, year_ago = now - timedelta(days=182), now - timedelta(days=365)
+     rows = []
+     for source in sorted({label for _, label in timed}):
+         dates = [date for date, label in timed if label == source]
+-        last, before = sum(1 for d in dates if d >= year_ago), sum(1 for d in dates if two_years_ago <= d < year_ago)
++        last, before = sum(1 for d in dates if d >= half_ago), sum(1 for d in dates if year_ago <= d < half_ago)
+         rows.append({
+             "source": source,
+-            "last12Months": last,
+-            "previous12Months": before,
++            "recent": last,
++            "earlier": before,
+             "change": "up" if last > before else "down" if last < before else "same",
+             "latest": max(dates).date().isoformat(),
+             "total": len(dates),
+         })
+-    return sorted(rows, key=lambda row: (-row["last12Months"], -row["total"], row["source"]))
+-
+-
+-def stage(key_records: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+-    classes = [str(record.get("timeClass") or "") for record in key_records]
+-    preconditions = classes.count("precondition")
+-    if key_records and preconditions == len(key_records):
+-        summary = "Early stage. Every key record is a kind that usually comes before a launch, such as a regulatory approval or technical setup."
++    return sorted(rows, key=lambda row: (-row["recent"], -row["total"], row["source"]))
++
++
++def stage(records: Sequence[Mapping[str, Any]], now: datetime | None = None) -> dict[str, Any]:
++    """How far along the records look. With ``now``, only recent records count as pre-launch kinds."""
++    noun = "key records" if now is None else "records"
++    preconditions = sum(
++        1 for record in records
++        if record.get("timeClass") == "precondition" and (now is None or is_recent(record, now))
++    )
++    if records and preconditions == len(records):
++        summary = f"Early stage. Every one of the {len(records)} {noun} is a recent kind that usually comes before a launch, such as a regulatory approval or technical setup."
+     elif preconditions:
+-        summary = f"Mixed. {preconditions} of {len(key_records)} key records are a kind that usually comes before a launch."
+-    elif key_records:
+-        summary = "Unclear. The key records are not the kind that usually come before a launch."
++        summary = f"Mixed. {preconditions} of {len(records)} {noun} are a recent kind that usually comes before a launch."
++    elif records:
++        summary = f"Unclear. 0 of {len(records)} {noun} are a recent kind that usually comes before a launch."
+     else:
+         summary = "Unclear. No records were selected."
+-    return {"preconditionRecords": preconditions, "keyRecords": len(key_records), "summary": summary}
++    return {"preconditionRecords": preconditions, "keyRecords": len(records), "summary": summary}
++
++
++def is_recent(record: Mapping[str, Any], now: datetime) -> bool:
++    """Published in the last 12 months, or a listing without a publication date collected
++    in the last 30 days that names a coming model year (such as NHTSA's 2027 models)."""
++    published = _parse(str(record["publishedAt"]))
++    if record.get("dated", True):
++        return now - timedelta(days=365) <= published <= now + timedelta(days=1)
++    years = [int(year) for year in re.findall(r"\b(20\d\d)\b", str(record.get("about") or ""))]
++    return published >= now - timedelta(days=30) and any(year > now.year for year in years)
+ 
+ 
+ def watch_for(key_records: Sequence[Mapping[str, Any]]) -> list[str]:
+@@ -224,14 +242,16 @@ def evidence_score(evidence: Sequence[Mapping[str, Any]], trend: Mapping[str, An
+ 
+     Same shape as the grouped signal strength, so every company gets a number.
+     """
+-    year_ago = now - timedelta(days=365)
+     recent = [
+         (_parse(str(item["publishedAt"])), item) for item in evidence
+-        if item.get("dated", True) and item.get("status") != "Excluded as routine"
+-        and year_ago <= _parse(str(item["publishedAt"])) <= now + timedelta(days=1)
++        if item.get("status") != "Excluded as routine" and is_recent(item, now)
+     ]
+-    rows = list(trend.get("bySource") or [])
+-    last, before = sum(row["last12Months"] for row in rows), sum(row["previous12Months"] for row in rows)
++    # Listings of coming model years count as recent; the trend tables only count dated changes.
++    listings = sum(1 for _, item in recent if not item.get("dated", True))
++    last = len(recent)
++    half_ago = now - timedelta(days=182)
++    newer = sum(1 for date, item in recent if date >= half_ago)
++    older = last - newer
+     sources = sorted({str(item.get("sourceLabel") or item.get("sourceId")) for _, item in recent})
+     days = (now - max(date for date, _ in recent)).days if recent else None
+     together = _most_sources_within(recent, days=30)
+@@ -242,16 +262,16 @@ def evidence_score(evidence: Sequence[Mapping[str, Any]], trend: Mapping[str, An
+         "recency": 0 if days is None else 100 if days <= 30 else max(0, round(100 * (365 - days) / 335)),
+         "sources": min(100, 25 * len(sources)),
+         "prelaunch": round(100 * prelaunch / len(recent)) if recent else 0,
+-        "change": round(50 + 50 * (last - before) / (last + before)) if last + before else 0,
++        "change": round(50 + 50 * (newer - older) / last) if last else 0,
+     }
+     overall = round(sum(scores[key] * weight for key, weight in EVIDENCE_WEIGHTS.items()))
+     details = {
+-        "together": ("Different sources close together", f"At most {together} different {'source' if together == 1 else 'sources'} changed within one 30-day window in the last 12 months" if together else "No dated changes in the last 12 months"),
+-        "volume": ("Public changes in the last 12 months", f"{last} dated public {'change' if last == 1 else 'changes'}"),
+-        "recency": ("How recent", "No dated change in the last 12 months" if days is None else f"Latest dated change {days} days ago"),
++        "together": ("Different sources close together", f"At most {together} different {'source' if together == 1 else 'sources'} changed within one 30-day window in the last 12 months" if together else "No recent changes"),
++        "volume": ("Public changes in the last 12 months", f"{last} public {'change' if last == 1 else 'changes'}" + (f", including {listings} {'listing' if listings == 1 else 'listings'} of coming model years" if listings else "")),
++        "recency": ("How recent", "No change in the last 12 months" if days is None else f"Latest change {days} days ago"),
+         "sources": ("Different sources", f"{len(sources)} {'source' if len(sources) == 1 else 'sources'} changed in the last 12 months"),
+         "prelaunch": ("Kinds that usually come before a launch", f"{prelaunch} of {len(recent)} recent changes"),
+-        "change": ("Compared with the year before", f"{last} in the last 12 months against {before} in the 12 months before"),
++        "change": ("Last 6 months against the 6 before", f"{newer} in the last 6 months against {older} in the 6 months before"),
+     }
+     return {
+         "name": "Evidence score",
+@@ -272,14 +292,15 @@ def _most_sources_within(items: Sequence[tuple[datetime, Mapping[str, Any]]], da
+     return best
+ 
+ 
+-def focus_records(evidence: Sequence[Mapping[str, Any]], limit: int = 12) -> list[Mapping[str, Any]]:
++def focus_records(evidence: Sequence[Mapping[str, Any]], now: datetime, limit: int = 12) -> list[Mapping[str, Any]]:
+     """The records a forecast without a grouped signal rests on.
+ 
+     Records repeated with the same wording (for example a run of identical
+     filing notices) say little about any one project, so only the latest of
+     each run is kept and marked with how many there were. Then the latest
+     records are taken source by source, kinds that usually come before a
+-    launch first, so one busy source cannot fill the list.
++    launch first, so one busy source cannot fill the list. Records from the
++    last 12 months come before older ones.
+     """
+     runs: dict[tuple[str, str], list[Mapping[str, Any]]] = {}
+     for item in evidence:
+@@ -291,7 +312,7 @@ def focus_records(evidence: Sequence[Mapping[str, Any]], limit: int = 12) -> lis
+         latest = max(members, key=lambda item: str(item["publishedAt"]))
+         picked.append({**latest, "repeats": len(members)} if len(members) >= 3 else latest)
+     by_source: dict[str, list[Mapping[str, Any]]] = {}
+-    for item in sorted(picked, key=lambda item: (item.get("timeClass") == "precondition", item.get("repeats", 1) == 1, str(item["publishedAt"])), reverse=True):
++    for item in sorted(picked, key=lambda item: (is_recent(item, now), item.get("timeClass") == "precondition", item.get("repeats", 1) == 1, str(item["publishedAt"])), reverse=True):
+         by_source.setdefault(str(item.get("sourceLabel") or item.get("sourceId")), []).append(item)
+     chosen: list[Mapping[str, Any]] = []
+     while len(chosen) < limit and any(by_source.values()):
+@@ -301,21 +322,19 @@ def focus_records(evidence: Sequence[Mapping[str, Any]], limit: int = 12) -> lis
+     return sorted(chosen, key=lambda item: (str(item["publishedAt"]), int(item.get("number") or 0)))
+ 
+ 
+-def rule_text(company: str, outlook: Mapping[str, Any]) -> dict[str, Any]:
+-    """Fixed-rule outlook wording, used only when the local language model is unavailable."""
+-    trend, likelihood = outlook["trend"], outlook["likelihood"]
++def rule_text(company: str, outlook: Mapping[str, Any], reason: str) -> dict[str, Any]:
++    """Fixed-rule outlook wording, used only when the local language model did not write it.
++
++    The headline says that no forecast was written and why, instead of standing in for one.
++    """
++    trend = outlook["trend"]
++    headline = f"No forecast written for {company}: {reason}"
+     if outlook.get("hasSignal"):
+-        headline = str(outlook["possibleProject"])
+-        summary = f"Estimated upcoming project for {company}: {outlook['possibleProject']}."
++        summary = f"The grouped records were labelled: {outlook['possibleProject']}."
+     else:
+-        top = (trend.get("bySource") or [None])[0]
+-        headline = (
+-            f"{company}: {top['source']} is {'rising' if top['change'] == 'up' else 'falling' if top['change'] == 'down' else 'steady'}, "
+-            f"{top['last12Months']} public changes in the last 12 months against {top['previous12Months']} the year before"
+-            if top else f"{company}: no dated public changes collected yet"
+-        )
+         marks = "".join(f"[{number}]" for number in outlook.get("focusNumbers") or [])
+         summary = f"No two independent sources changed within the same 30 days, so this outlook follows the longer trends by source and the latest records {marks}.".replace(" .", ".")
++    likelihood = outlook["likelihood"]
+     return {
+         "headline": headline,
+         "summary": summary,
+@@ -327,6 +346,20 @@ def rule_text(company: str, outlook: Mapping[str, Any]) -> dict[str, Any]:
+     }
+ 
+ 
++def collecting_text(company: str) -> dict[str, Any]:
++    """Status wording while a company's collection runs and none of its records has arrived."""
++    return {
++        "headline": f"Collecting public records for {company}",
++        "summary": "No public records have arrived yet. The forecast, score and stage are written as soon as the first records are collected.",
++        "likelihood": "Not scored yet: no records.",
++        "trend": "No records yet.",
++        "stage": "No records yet.",
++        "watchFor": [],
++        "caveat": "Nothing on this page is a forecast yet.",
++        "source": "collecting",
++    }
++
++
+ def forecast(outlook: Mapping[str, Any]) -> dict[str, str]:
+     """The highlighted first-page box, built from the outlook text (model-written unless it fell back)."""
+     text = outlook["text"]
+diff --git a/packages/reporting/reporting/report.py b/packages/reporting/reporting/report.py
+index bb4a60a..f91f3c6 100644
+--- a/packages/reporting/reporting/report.py
++++ b/packages/reporting/reporting/report.py
+@@ -23,10 +23,12 @@ from .narrative import (
+ )
+ from .outlook import (
+     build_outlook,
++    collecting_text,
+     evidence_score,
+     evidence_trend,
+     focus_records,
+     forecast,
++    is_recent,
+     likelihood,
+     rule_text,
+     stage,
+@@ -52,11 +54,18 @@ def build_report(
+     signal_strength: Mapping[str, Any] | None = None,
+     topic: str = "",
+     generated_at: datetime | None = None,
++    provisional: str = "",
++    coverage: Sequence[Mapping[str, Any]] = (),
+ ) -> dict[str, Any]:
+     """Build the report from an investigation response.
+ 
+     ``signal_strength`` fills in scoring when the investigation has none
+     (the cached snapshot keeps its score in the discovery ranking).
++    ``provisional`` is set while a collection for the company is still running
++    (for example "Provisional: collection still running (9 of 10 checks)"):
++    the report is written from the records so far and says so. With no
++    records yet there is nothing to forecast, and the report says it is collecting.
++    ``coverage`` lists the sources checked for the company and what each found.
+     ``describer`` writes a plain-English description for each record; any
+     record it leaves out is described by its own text.
+     """
+@@ -82,30 +91,44 @@ def build_report(
+     strength = investigation.get("signalStrength") or signal_strength
+     company = investigation["company"]
+     now = generated_at or datetime.now(timezone.utc)
++    for item in evidence:
++        if item["timing"] and not is_recent(item, now):
++            # An old record of a pre-launch kind (a 1988 domain registration) says nothing about a coming launch.
++            item["timing"] = "is more than a year old, so it does not point to a coming launch"
+     outlook = build_outlook(investigation, key_records, strength)
+     # The trend comes from every dated record in the report, not only the collection window.
+     outlook["trend"] = evidence_trend(evidence, now)
+     # Every company gets a score: without a grouped signal it comes from all its evidence.
+-    if not isinstance((strength or {}).get("overall"), (int, float)):
++    collecting = bool(provisional) and not evidence
++    if not isinstance((strength or {}).get("overall"), (int, float)) and not collecting:
+         strength = evidence_score(evidence, outlook["trend"], now)
+         outlook["likelihood"] = likelihood(strength)
+     # Without a grouped signal the forecast rests on the latest distinct records, source by source.
+-    focus = key_evidence or focus_records(evidence)
++    focus = key_evidence or focus_records(evidence, now)
+     if not key_evidence:
+-        outlook["stage"] = stage(focus)
++        outlook["stage"] = stage(focus, now)
+         outlook["watchFor"] = watch_for(focus)
+         outlook["focusNumbers"] = [item["number"] for item in focus]
++    outlook["coverage"] = [dict(row) for row in coverage]
+ 
++    name = str(company["name"])
+     writer = writer or RuleNarrativeWriter()
+-    # Every sentence of the outlook is written by the local model from the computed facts;
+-    # fixed wording is only the fallback, and the report says when it was used.
+-    text, reason = (None, "no local language model is configured")
+-    if evidence and hasattr(writer, "outlook_text"):
+-        text, reason = writer.outlook_text(str(company["name"]), outlook, focus, evidence)
+-    outlook["text"] = {**text, "source": "language model"} if text else {
+-        **rule_text(str(company["name"]), outlook), "source": "rules",
+-        "note": f"Written from fixed rules because {reason}.",
+-    }
++    if collecting:
++        # Partial records: no forecast yet, and the model is not asked.
++        outlook["likelihood"] = {"band": "Collecting", "score": None, "meaning": "Not scored until collection finishes."}
++        outlook["text"] = collecting_text(name)
++    else:
++        # Every sentence of the outlook is written by the local model from the computed facts;
++        # fixed wording is only the fallback, and the report says when it was used.
++        text, reason = (None, "no public records have been collected yet")
++        if evidence:
++            text, reason = (None, "no local language model is configured")
++            if hasattr(writer, "outlook_text"):
++                text, reason = writer.outlook_text(name, outlook, focus, evidence)
++        outlook["text"] = {**text, "source": "language model"} if text else {
++            **rule_text(name, outlook, reason), "source": "rules",
++            "note": f"Written from fixed rules because {reason}.",
++        }
+     if evidence:
+         narrative = writer.write(investigation, focus, outlook)
+         check_narrative(narrative, evidence)
+@@ -124,7 +147,9 @@ def build_report(
+         "forecast": forecast(outlook),
+         "narrative": narrative,
+         "narrativeParagraphs": paragraphs_of(narrative),
+-        "narrativeMode": writer.mode if evidence else "rules",
++        "narrativeMode": writer.mode if evidence and not collecting else "rules",
++        "collecting": collecting,
++        "provisional": provisional if evidence else "",
+         "descriptionMode": describer.mode if evidence else "record text",
+         "mode": str(investigation.get("mode") or "live"),
+         "scoring": {
+diff --git a/packages/reporting/tests/test_report.py b/packages/reporting/tests/test_report.py
+index cbbcdc4..18cf6f1 100644
+--- a/packages/reporting/tests/test_report.py
++++ b/packages/reporting/tests/test_report.py
+@@ -206,11 +206,14 @@ def test_without_a_model_the_outlook_uses_marked_fixed_wording() -> None:
+     text = result["outlook"]["text"]
+     assert text["source"] == "rules"
+     assert text["note"] == "Written from fixed rules because no local language model is configured."
+-    assert result["forecast"]["headline"] == "Possible connected-product testing"
++    # The fallback headline says no forecast was written instead of standing in for one.
++    assert result["forecast"]["headline"] == "No forecast written for Acme Motors: no local language model is configured"
+     assert "3 public changes in the last 30 days" in result["forecast"]["paragraph"]
+     assert "Stage: Early stage." in result["forecast"]["paragraph"]
+     quiet = report(events=[])["forecast"]["headline"]
+-    assert quiet == "Acme Motors: Label us_nhtsa_vpic is rising, 2 public changes in the last 12 months against 0 the year before"
++    assert quiet == "No forecast written for Acme Motors: no local language model is configured"
++    empty = report(events=[], allEvents=[])["forecast"]["headline"]
++    assert empty == "No forecast written for Acme Motors: no public records have been collected yet"
+ 
+ 
+ def test_narrative_leads_with_the_estimate_and_cites_key_records() -> None:
+@@ -409,7 +412,7 @@ def test_an_unusable_answer_falls_back_to_marked_fixed_wording(answer: str, reas
+     text = result["outlook"]["text"]
+     assert text["source"] == "rules"
+     assert reason in text["note"]
+-    assert result["forecast"]["headline"] == "Possible connected-product testing"
++    assert result["forecast"]["headline"].startswith("No forecast written for Acme Motors: ")
+     assert result["forecast"]["note"] == text["note"]
+ 
+ 
+@@ -432,7 +435,7 @@ def test_without_a_grouped_signal_the_model_forecasts_from_trends_by_source() ->
+     build_report(investigation(events=[]), writer=LlmNarrativeWriter(model), generated_at=RECENT)
+ 
+     assert "Base the forecast on the trends by source" in prompts[0]
+-    assert "- Label us_nhtsa_vpic: 2 public changes in the last 12 months, 0 in the 12 months before, latest 2026-08-12" in prompts[0]
++    assert "- Label us_nhtsa_vpic: 2 public changes in the last 6 months, 0 in the 6 months before, latest 2026-08-12" in prompts[0]
+     assert "Public changes per year: 2021: 0" in prompts[0]
+ 
+ 
+@@ -471,7 +474,7 @@ def test_repeated_filings_count_once_in_the_records_the_forecast_rests_on() -> N
+     filings = [item["number"] for item in result["evidence"] if item["sourceId"] == "us_sec_proxy"]
+     assert len(set(numbers) & set(filings)) == 1
+     assert "the latest of 6 records with the same wording" in prompts[0]
+-    assert result["outlook"]["stage"] == {"preconditionRecords": 3, "keyRecords": 4, "summary": "Mixed. 3 of 4 key records are a kind that usually comes before a launch."}
++    assert result["outlook"]["stage"] == {"preconditionRecords": 3, "keyRecords": 4, "summary": "Mixed. 3 of 4 records are a recent kind that usually comes before a launch."}
+ 
+ 
+ def test_a_stage_that_contradicts_the_records_is_asked_again() -> None:
+@@ -530,3 +533,67 @@ def test_routine_repeated_filings_are_not_accepted_as_evidence_for_the_headline(
+ 
+     assert text["source"] == "rules"
+     assert "cited a routine filing" in text["note"]
++
++
++def test_old_records_of_a_pre_launch_kind_do_not_count_as_pre_launch() -> None:
++    domain = {**event("d1", "global_domain_rdap", "1988-09-01T04:00:00Z", "RDAP records domain acme.com as registered on 1988-09-01"), "timeClass": "precondition"}
++    listing = {**event("v1", "us_nhtsa_vpic", "2026-08-19T08:00:00Z", "NHTSA lists 2027: Acme Roadster"), "sourceFirstSeenAt": "2026-08-19T08:00:00Z"}
++    data = investigation(events=[], signalStrength=None, allEvents=[domain, listing])
++
++    result = build_report(data, generated_at=RECENT)
++
++    old = next(item for item in result["evidence"] if item["sourceId"] == "global_domain_rdap")
++    assert old["timing"] == "is more than a year old, so it does not point to a coming launch"
++    # The undated listing of a coming model year counts as recent; the 1988 registration does not.
++    assert result["outlook"]["stage"]["preconditionRecords"] == 1
++    assert result["outlook"]["stage"]["keyRecords"] == 2
++    volume = next(d for d in result["scoring"]["dimensions"] if d["label"] == "Public changes in the last 12 months")
++    assert volume["detail"] == "1 public change, including 1 listing of coming model years"
++
++
++def test_counts_written_as_words_are_accepted() -> None:
++    answer = outlook_answer(stage="Early: two of two key records usually come before a launch.")
++    text = build_report(investigation(), writer=LlmNarrativeWriter(outlook_model(answer)), generated_at=RECENT)["outlook"]["text"]
++    assert text["source"] == "language model"
++
++
++def test_while_collecting_the_report_is_written_from_the_records_so_far_and_marked_provisional() -> None:
++    note = "Provisional: collection still running (4 of 10 checks)"
++    answer = outlook_answer()
++
++    result = build_report(investigation(), writer=LlmNarrativeWriter(outlook_model(answer)), generated_at=RECENT, provisional=note)
++
++    assert result["collecting"] is False
++    assert result["provisional"] == note
++    assert result["outlook"]["text"]["source"] == "language model"
++    assert result["outlook"]["likelihood"]["score"] == 62
++    assert f"**{note}**" in to_markdown(result)
++
++
++def test_while_collecting_with_no_records_yet_the_report_says_so() -> None:
++    def model(prompt: str) -> str:
++        raise AssertionError("nothing to ask the model about")
++
++    result = build_report(investigation(events=[], allEvents=[], signalStrength=None), writer=LlmNarrativeWriter(model), generated_at=RECENT, provisional="Provisional: collection still running (1 of 10 checks)")
++
++    assert result["collecting"] is True
++    assert result["forecast"]["headline"] == "Collecting public records for Acme Motors"
++    assert result["outlook"]["likelihood"]["score"] is None
++
++
++def test_sources_checked_are_listed_in_the_report_and_documents() -> None:
++    coverage = [
++        {"sourceId": "us_sec_proxy", "source": "SEC filings", "status": "No SEC filer was found under this company name", "found": 0, "checkedAt": "2026-08-20T00:00:00Z"},
++        {"sourceId": "us_nhtsa_vpic", "source": "NHTSA", "status": "31 records returned", "found": 31, "checkedAt": "2026-08-20T00:00:00Z"},
++    ]
++    prompts: list[str] = []
++
++    def model(prompt: str) -> str:
++        prompts.append(prompt)
++        raise OSError("offline")
++
++    result = build_report(investigation(), writer=LlmNarrativeWriter(model), generated_at=RECENT, coverage=coverage)
++
++    assert result["outlook"]["coverage"] == coverage
++    assert "- SEC filings: No SEC filer was found under this company name" in prompts[0]
++    assert "NHTSA: 31" not in prompts[0]

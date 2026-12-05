@@ -1,0 +1,124 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://signalmap.local/schemas/source-catalog.schema.json",
+  "title": "SignalMap public source catalog",
+  "type": "object",
+  "required": ["version", "checkedAt", "sources"],
+  "properties": {
+    "version": {"type": "integer", "const": 1},
+    "checkedAt": {"type": "string", "format": "date"},
+    "sources": {
+      "type": "array",
+      "minItems": 30,
+      "items": {"$ref": "#/$defs/source"}
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "source": {
+      "type": "object",
+      "required": [
+        "id", "name", "family", "jurisdiction", "authority", "trigger",
+        "obligationClass", "timeClass", "status", "tier", "preactivityEligible",
+        "coverage", "access", "evidence", "limits", "score", "absenceMeaning",
+        "independenceGroup"
+      ],
+      "properties": {
+        "id": {"type": "string", "pattern": "^[a-z0-9_]+$"},
+        "name": {"type": "string", "minLength": 3},
+        "family": {
+          "enum": [
+            "certificate_transparency", "domain_rdap_dns", "internet_number_resources",
+            "company_register", "business_name_register", "cross_market_entity_identifier",
+            "official_gazette", "regulatory_docket", "procurement_opportunity",
+            "direct_award_prenotice", "grant_opportunity", "development_application",
+            "environmental_review", "merger_control_notification", "securities_registration",
+            "shareholder_meeting_material", "continuous_disclosure", "trademark_application",
+            "patent_publication", "workforce_advance_notice", "foreign_labor_certification",
+            "data_controller_register", "general_public_licence", "secured_interest_register",
+            "company_charge", "insolvency_preoutcome_notice", "court_tribunal_docket",
+            "customs_manifest", "network_telemetry", "voluntary_company_activity",
+            "vehicle_information", "experimental_wireless_filing",
+            "deferred_vehicle_record", "deferred_clinical_trial"
+          ]
+        },
+        "jurisdiction": {"type": "string", "minLength": 2},
+        "authority": {"type": "string", "minLength": 2},
+        "trigger": {"type": "string", "minLength": 5},
+        "obligationClass": {
+          "enum": [
+            "statutory_precondition", "statutory_advance_notice",
+            "regulatory_predecision_publication", "contractual_precondition",
+            "technical_precondition", "automatic_operational_trace",
+            "voluntary_legal_protection", "voluntary_disclosure",
+            "post_event_mandatory", "confidential_mandatory"
+          ]
+        },
+        "timeClass": {
+          "enum": [
+            "precondition", "advance_notice", "predecision", "preexecution",
+            "simultaneous_or_unknown", "post_event", "confidential"
+          ]
+        },
+        "status": {"enum": ["candidate", "researched", "verified", "rejected", "deferred_sector"]},
+        "tier": {"enum": ["A", "B", "C", "D"]},
+        "preactivityEligible": {"type": "boolean"},
+        "coverage": {
+          "type": "object",
+          "required": ["breadth", "knownGaps"],
+          "properties": {
+            "breadth": {"enum": ["near_universal", "cross_industry_conditional", "one_sector", "niche"]},
+            "knownGaps": {"type": "array", "items": {"type": "string"}}
+          },
+          "additionalProperties": false
+        },
+        "access": {
+          "type": "object",
+          "required": ["public", "method", "format", "authentication", "docsUrl", "termsUrl", "cadence", "reuseNotes"],
+          "properties": {
+            "public": {"type": "boolean"},
+            "method": {"enum": ["api", "bulk", "feed", "html", "paid_search", "none"]},
+            "format": {"type": "string"},
+            "authentication": {"enum": ["none", "free_key", "free_account", "paid", "not_available"]},
+            "docsUrl": {"type": ["string", "null"]},
+            "termsUrl": {"type": ["string", "null"]},
+            "cadence": {"type": "string"},
+            "reuseNotes": {"type": "string", "minLength": 3}
+          },
+          "additionalProperties": false
+        },
+        "evidence": {
+          "type": "object",
+          "required": ["obligationUrls", "accessUrls", "checkedAt"],
+          "properties": {
+            "obligationUrls": {"type": "array", "items": {"type": "string", "format": "uri"}},
+            "accessUrls": {"type": "array", "items": {"type": "string", "format": "uri"}},
+            "checkedAt": {"type": "string", "format": "date"}
+          },
+          "additionalProperties": false
+        },
+        "limits": {"type": "array", "minItems": 1, "items": {"type": "string"}},
+        "score": {
+          "type": "object",
+          "required": ["compulsion", "preactivity", "breadth", "publicAccess", "entitySpecificity", "signalRichness", "timeliness", "total"],
+          "properties": {
+            "compulsion": {"type": "integer", "minimum": 0, "maximum": 3},
+            "preactivity": {"type": "integer", "minimum": 0, "maximum": 3},
+            "breadth": {"type": "integer", "minimum": 0, "maximum": 3},
+            "publicAccess": {"type": "integer", "minimum": 0, "maximum": 3},
+            "entitySpecificity": {"type": "integer", "minimum": 0, "maximum": 3},
+            "signalRichness": {"type": "integer", "minimum": 0, "maximum": 3},
+            "timeliness": {"type": "integer", "minimum": 0, "maximum": 3},
+            "total": {"type": "integer", "minimum": 0, "maximum": 21}
+          },
+          "additionalProperties": false
+        },
+        "absenceMeaning": {"enum": ["not_interpretable", "limited", "meaningful_for_covered_activity"]},
+        "independenceGroup": {"type": "string", "minLength": 2},
+        "hardFailure": {"type": "string"},
+        "reconsiderWhen": {"type": "string"}
+      },
+      "additionalProperties": false
+    }
+  }
+}

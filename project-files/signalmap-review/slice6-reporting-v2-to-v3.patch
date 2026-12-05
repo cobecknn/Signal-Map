@@ -1,0 +1,1344 @@
+diff --git a/.gitignore b/.gitignore
+index 4d0a804..29bd54e 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -9,6 +9,11 @@ venv/
+ *.sqlite3
+ data/
+ config/targets.local.json
++# Written by the API next to the evidence database
++signalmap-graph.json
++signalmap-companies.json
++*-graph.json
++*-companies.json
+ 
+ # Node / Next.js
+ node_modules/
+diff --git a/apps/api/companies.py b/apps/api/companies.py
+new file mode 100644
+index 0000000..34b36b1
+--- /dev/null
++++ b/apps/api/companies.py
+@@ -0,0 +1,106 @@
++"""Configured companies plus any company a user asks about.
++
++Companies a user adds are saved next to the evidence database and merged
++with the configured universe into one graph file, so the existing
++collectors, discovery and investigations treat them like any other company.
++"""
++
++from __future__ import annotations
++
++import json
++import re
++from pathlib import Path
++from typing import Any
++
++from packages.collectors.signalmap_collectors.company_graph import (
++    CompanyEntity,
++    load_automotive_graph,
++)
++
++DOMAIN = re.compile(r"^(?=.{4,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")
++
++
++class CompanyRegistry:
++    def __init__(self, universe_path: Path, custom_path: Path, merged_path: Path) -> None:
++        self.universe_path = universe_path
++        self.custom_path = custom_path
++        self.merged_path = merged_path
++        self._write_merged()
++
++    def graph(self) -> list[CompanyEntity]:
++        return load_automotive_graph(self.merged_path)
++
++    def get(self, company_id: str) -> CompanyEntity | None:
++        return next((company for company in self.graph() if company.company_id == company_id), None)
++
++    def find(self, name: str) -> CompanyEntity | None:
++        wanted = _key(name)
++        for company in self.graph():
++            names = {company.company_id, company.canonical_name, *company.legal_names, *company.brands}
++            if wanted in {_key(value) for value in names}:
++                return company
++        return None
++
++    def add(self, name: str, domains: list[str], industry: str = "") -> tuple[CompanyEntity, bool]:
++        """Return the matching company, creating it when it is new."""
++        name = " ".join(name.split())
++        if not re.search(r"[A-Za-z0-9]", name):
++            raise ValueError("Enter a company name")
++        clean = [normalise_domain(domain) for domain in domains if domain.strip()]
++        existing = self.find(name)
++        if existing is not None:
++            return existing, False
++        company_id = _unique_id(slug(name), {company.company_id for company in self.graph()})
++        custom = self._custom()
++        custom["companies"].append({
++            "id": company_id,
++            "canonicalName": name,
++            "industry": industry.strip() or "Company",
++            "legalNames": [name],
++            "brands": [name],
++            "domains": clean,
++            "nhtsaMakes": [],
++            "addedByUser": True,
++        })
++        self.custom_path.parent.mkdir(parents=True, exist_ok=True)
++        self.custom_path.write_text(json.dumps(custom, indent=2))
++        self._write_merged()
++        created = self.get(company_id)
++        assert created is not None
++        return created, True
++
++    def _custom(self) -> dict[str, Any]:
++        if not self.custom_path.exists():
++            return {"version": 1, "companies": []}
++        return json.loads(self.custom_path.read_text())
++
++    def _write_merged(self) -> None:
++        universe = json.loads(self.universe_path.read_text())
++        known = {item["id"] for item in universe["companies"]}
++        extra = [item for item in self._custom()["companies"] if item["id"] not in known]
++        merged = {**universe, "companies": [*universe["companies"], *extra]}
++        self.merged_path.parent.mkdir(parents=True, exist_ok=True)
++        self.merged_path.write_text(json.dumps(merged, indent=2))
++
++
++def slug(name: str) -> str:
++    return re.sub(r"[^a-z0-9]+", "-", name.casefold()).strip("-")[:60] or "company"
++
++
++def normalise_domain(value: str) -> str:
++    domain = re.sub(r"^[a-z]+://", "", value.strip().casefold()).split("/")[0].split(":")[0]
++    domain = domain.removeprefix("www.")
++    if not DOMAIN.match(domain):
++        raise ValueError(f"'{value}' is not a website domain such as example.com")
++    return domain
++
++
++def _key(value: str) -> str:
++    return re.sub(r"[^a-z0-9]+", "", value.casefold())
++
++
++def _unique_id(base: str, taken: set[str]) -> str:
++    candidate, number = base, 2
++    while candidate in taken:
++        candidate, number = f"{base}-{number}", number + 1
++    return candidate
+diff --git a/apps/api/main.py b/apps/api/main.py
+index 872760d..2499529 100644
+--- a/apps/api/main.py
++++ b/apps/api/main.py
+@@ -7,18 +7,19 @@ import os
+ from contextlib import asynccontextmanager
+ from datetime import datetime, timedelta, timezone
+ from pathlib import Path
++from typing import Annotated
+ 
+ from fastapi import FastAPI, HTTPException, Query
+ from fastapi.responses import HTMLResponse, PlainTextResponse
+ 
+ from apps.api.collection_jobs import CollectionJobs
++from apps.api.companies import CompanyRegistry
+ from packages.collectors.signalmap_collectors.automotive_demo import (
+     build_demo_investigation,
+     demo_sources,
+     discovery_snapshot,
+ )
+ from packages.collectors.signalmap_collectors.catalog import require_valid_catalog
+-from packages.collectors.signalmap_collectors.company_graph import load_automotive_graph
+ from packages.collectors.signalmap_collectors.coverage import deep_companies
+ from packages.collectors.signalmap_collectors.discovery import (
+     company_cards,
+@@ -27,13 +28,16 @@ from packages.collectors.signalmap_collectors.discovery import (
+ from packages.collectors.signalmap_collectors.investigation import (
+     build_live_investigation,
+ )
++from packages.collectors.signalmap_collectors.noise import event_noise_decision
+ from packages.collectors.signalmap_collectors.store import EvidenceStore
+ from packages.collectors.signalmap_collectors.timeline import build_timeline
+ from packages.reporting.reporting import (
+     NarrativeWriter,
+     build_report,
++    records_investigation,
+     to_html,
+     to_markdown,
++    writer_from_env,
+ )
+ 
+ ROOT = Path(__file__).parents[2]
+@@ -59,7 +63,13 @@ def create_app(
+         else configured_snapshot.lower() not in {"0", "false", "no"}
+     )
+ 
+-    jobs = CollectionJobs(database, UNIVERSE)
++    registry = CompanyRegistry(
++        UNIVERSE,
++        Path(os.environ.get("SIGNALMAP_COMPANIES_FILE") or database.with_name(f"{database.stem}-companies.json")),
++        database.with_name(f"{database.stem}-graph.json"),
++    )
++    narrative_writer = narrative_writer or writer_from_env()
++    jobs = CollectionJobs(database, registry.merged_path)
+     auto_enabled = auto_collect if auto_collect is not None else os.environ.get("SIGNALMAP_AUTO_COLLECT", "true").lower() not in {"0", "false", "no"}
+ 
+     @asynccontextmanager
+@@ -82,10 +92,30 @@ def create_app(
+ 
+     @app.post("/collection", status_code=202)
+     async def start_collection(company_id: str | None = None) -> dict:
+-        if company_id is not None and not any(company.company_id == company_id for company in load_automotive_graph(UNIVERSE)):
++        if company_id is not None and not registry.get(company_id) is not None:
+             raise HTTPException(status_code=404, detail="Unknown company")
+         return jobs.start(company_id)
+ 
++    @app.post("/companies", status_code=201)
++    async def add_company(
++        name: str = Query(min_length=1, max_length=120),
++        domain: Annotated[list[str] | None, Query()] = None,
++        industry: str = Query(default="", max_length=60),
++    ) -> dict:
++        """Find a company by name, or add it, then collect its public records."""
++        try:
++            company, created = registry.add(name, domain or [], industry)
++        except ValueError as error:
++            raise HTTPException(status_code=422, detail=str(error)) from error
++        collection = None if demo_enabled else jobs.start(company.company_id)
++        return {
++            "id": company.company_id,
++            "name": company.canonical_name,
++            "created": created,
++            "domains": list(company.domains),
++            "collection": collection,
++        }
++
+     @app.get("/health")
+     async def health() -> dict:
+         with EvidenceStore(database) as store:
+@@ -128,7 +158,7 @@ def create_app(
+             return {**discovery_snapshot(), "deepCompanies": deep_companies()}
+         with EvidenceStore(database) as store:
+             events = store.current_events()
+-        graph = load_automotive_graph(UNIVERSE)
++        graph = registry.graph()
+         catalog = {
+             source["id"]: source
+             for source in require_valid_catalog(catalog_file)["sources"]
+@@ -151,7 +181,7 @@ def create_app(
+         else:
+             with EvidenceStore(database) as store:
+                 events = store.current_events()
+-            graph = load_automotive_graph(UNIVERSE)
++            graph = registry.graph()
+             catalog = {source["id"]: source for source in require_valid_catalog(catalog_file)["sources"]}
+             items = company_cards(graph, rank_discoveries(events, catalog))
+         return {
+@@ -171,7 +201,13 @@ def create_app(
+     async def report(
+         company_id: str, format: str = Query("json", pattern="^(json|markdown|html)$")
+     ) -> dict | HTMLResponse | PlainTextResponse:
+-        data = load_investigation(company_id)
++        try:
++            data = load_investigation(company_id)
++        except HTTPException:
++            # No grouped signal yet: report on whatever records exist for the company.
++            data = records_only_investigation(company_id)
++            if data is None:
++                raise
+         strength = None
+         if demo_enabled and "signalStrength" not in data:
+             # The cached snapshot keeps its score in the discovery ranking.
+@@ -192,12 +228,32 @@ def create_app(
+             )
+         return result
+ 
++    def records_only_investigation(company_id: str) -> dict | None:
++        company = registry.get(company_id)
++        if company is None:
++            return None
++        events = []
++        if not demo_enabled:
++            with EvidenceStore(database) as store:
++                events = [
++                    event for event in store.current_events()
++                    if any(entity.get("entity_ref") == company.entity_ref for entity in event.get("entities", []))
++                ]
++        catalog = require_valid_catalog(catalog_file)["sources"]
++        return records_investigation(
++            {"id": company.company_id, "name": company.canonical_name, "industry": company.industry},
++            events,
++            source_labels={source["id"]: source["name"] for source in catalog},
++            noise_decision=event_noise_decision,
++            mode="snapshot" if demo_enabled else "live",
++        )
++
+     def load_investigation(company_id: str) -> dict:
+         if demo_enabled:
+             if company_id != "general-motors":
+                 raise HTTPException(status_code=404, detail="Company signal not found")
+             return build_demo_investigation()
+-        graph = load_automotive_graph(UNIVERSE)
++        graph = registry.graph()
+         company = next((item for item in graph if item.company_id == company_id), None)
+         if company is None:
+             raise HTTPException(status_code=404, detail="Company signal not found")
+@@ -272,7 +328,7 @@ def create_app(
+ 
+     @app.get("/coverage")
+     async def coverage() -> dict:
+-        return {"deepCompanies": deep_companies(), "broadUniverse": len(load_automotive_graph(UNIVERSE)), "retention": {"evidenceDays": 365, "minimumBaselineDays": 90}}
++        return {"deepCompanies": deep_companies(), "broadUniverse": len(registry.graph()), "retention": {"evidenceDays": 365, "minimumBaselineDays": 90}}
+ 
+     @app.get("/timelines/{entity_ref:path}")
+     async def timeline(
+diff --git a/apps/api/tests/test_report_api.py b/apps/api/tests/test_report_api.py
+index 661b7e6..35b0b1b 100644
+--- a/apps/api/tests/test_report_api.py
++++ b/apps/api/tests/test_report_api.py
+@@ -1,11 +1,27 @@
+ import asyncio
+ 
+ import httpx
++import pytest
+ 
+ from apps.api.main import create_app
+ from packages.reporting.reporting import DISCLAIMER, LlmNarrativeWriter
+ 
+ 
++@pytest.fixture(autouse=True)
++def rules_only(monkeypatch) -> None:
++    """Never call a real model from tests, even when a developer has a key set."""
++    monkeypatch.setenv("SIGNALMAP_LLM", "off")
++
++
++def post(app, path: str, *, params: dict | None = None) -> httpx.Response:
++    async def request() -> httpx.Response:
++        transport = httpx.ASGITransport(app=app)
++        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
++            return await client.post(path, params=params)
++
++    return asyncio.run(request())
++
++
+ def get(app, path: str, *, params: dict | None = None) -> httpx.Response:
+     async def request() -> httpx.Response:
+         transport = httpx.ASGITransport(app=app)
+@@ -80,3 +96,64 @@ def test_live_report_lists_every_record_including_excluded_ones(tmp_path, monkey
+     assert statuses[ct["eventId"]] == "Excluded as routine"
+     assert list(statuses.values()).count("Key record") == 2
+     assert payload["scoring"]["dimensions"]
++
++
++def test_any_company_can_be_added_and_gets_an_outlook(tmp_path, monkeypatch) -> None:
++    from packages.collectors.signalmap_collectors.store import EvidenceStore
++
++    record = {
++        "eventId": "apple-cert",
++        "sourceId": "global_certificate_transparency",
++        "sourceRecordUrl": "https://crt.example/1",
++        "officialPublishedAt": "2026-09-20T00:00:00Z",
++        "entities": [{"entity_ref": "us-manufacturer:apple-inc"}],
++        "subject": {"title": "Certificate", "summary": "New certificate for vision.apple.com", "topics": []},
++        "evidence": {"observedClaims": [{"text": "A certificate names vision.apple.com"}], "capturedFields": {"DNS names": ["vision.apple.com"]}},
++    }
++    from apps.api.collection_jobs import CollectionJobs
++
++    monkeypatch.setattr(EvidenceStore, "current_events", lambda self: [record])
++    # Record the collection request instead of calling public sources.
++    monkeypatch.setattr(CollectionJobs, "start", lambda self, company_id=None: {"status": "running", "companyId": company_id})
++    app = create_app(database_path=tmp_path / "any.sqlite", demo_mode=False, auto_collect=False)
++
++    added = post(app, "/companies", params={"name": "Apple Inc.", "domain": ["https://www.apple.com/"]})
++    assert added.status_code == 201
++    assert added.json()["id"] == "apple-inc"
++    assert added.json()["created"] is True
++    assert added.json()["domains"] == ["apple.com"]
++    assert added.json()["collection"]["companyId"] == "apple-inc"
++    assert post(app, "/companies", params={"name": "apple inc"}).json()["created"] is False
++    assert (tmp_path / "any-companies.json").exists()
++
++    payload = get(app, "/companies/apple-inc/report").json()
++    assert payload["companyName"] == "Apple Inc."
++    assert payload["outlook"]["hasSignal"] is False
++    assert [item["obsId"] for item in payload["evidence"]] == ["apple-cert"]
++    assert "[1]" in payload["narrative"]
++
++
++def test_known_company_names_resolve_to_the_configured_company(tmp_path) -> None:
++    app = create_app(database_path=tmp_path / "known.sqlite", demo_mode=True)
++
++    payload = post(app, "/companies", params={"name": "Microsoft"}).json()
++
++    assert payload == {"id": "microsoft", "name": "Microsoft Corporation", "created": False, "domains": ["microsoft.com", "azure.com", "xbox.com"], "collection": None}
++
++
++def test_bad_company_input_is_rejected(tmp_path) -> None:
++    app = create_app(database_path=tmp_path / "bad.sqlite", demo_mode=True)
++
++    assert post(app, "/companies", params={"name": "Acme", "domain": ["not a domain"]}).status_code == 422
++    assert post(app, "/companies", params={"name": "!!!"}).status_code == 422
++    assert get(app, "/companies/never-added/report").status_code == 404
++
++
++def test_snapshot_mode_reports_on_companies_without_records(tmp_path) -> None:
++    app = create_app(database_path=tmp_path / "snap.sqlite", demo_mode=True)
++
++    payload = get(app, "/companies/ford/report").json()
++
++    assert payload["evidence"] == []
++    assert payload["outlook"]["likelihood"]["band"] == "Not enough evidence"
++    assert "has not collected any public records" in payload["narrative"]
+diff --git a/apps/web/app/companies/[id]/page.tsx b/apps/web/app/companies/[id]/page.tsx
+index 8cfeb44..e6049ac 100644
+--- a/apps/web/app/companies/[id]/page.tsx
++++ b/apps/web/app/companies/[id]/page.tsx
+@@ -1,7 +1,12 @@
++import { notFound } from "next/navigation";
+ import { InvestigationView } from "@/components/InvestigationView";
+-import { getInvestigation } from "@/lib/api";
++import { OutlookView } from "@/components/OutlookView";
++import { findInvestigation, findReport } from "@/lib/api";
+ 
+ export default async function CompanyPage({ params }: { params: Promise<{ id: string }> }) {
+   const { id } = await params;
+-  return <InvestigationView data={await getInvestigation(id)} />;
++  const [investigation, report] = await Promise.all([findInvestigation(id), findReport(id)]);
++  if (investigation) return <InvestigationView data={investigation} report={report} />;
++  if (report) return <OutlookView report={report} />;
++  notFound();
+ }
+diff --git a/apps/web/app/globals.css b/apps/web/app/globals.css
+index 188ae5f..194fae6 100644
+--- a/apps/web/app/globals.css
++++ b/apps/web/app/globals.css
+@@ -299,3 +299,36 @@ pre { max-height: 320px; overflow: auto; padding: 18px; color: #d8ddd9; backgrou
+ .coverage-card strong{font-size:15px}.coverage-card span{font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:var(--accent)}.coverage-card small{color:var(--muted);line-height:1.45}
+ @media (max-width:1100px){.coverage-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
+ @media (max-width:700px){.coverage-grid{grid-template-columns:1fr 1fr}}
++
++/* Outlook (slice 6) */
++.company-search { margin: 0 0 28px; display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1.4fr) auto; gap: 12px; align-items: end; padding: 20px 22px; border: 1px solid var(--line); background: var(--surface); }
++.company-search label { display: grid; gap: 6px; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); }
++.company-search input { padding: 10px 12px; border: 1px solid var(--line); background: white; color: var(--ink); font-size: 15px; text-transform: none; letter-spacing: 0; font-weight: 400; }
++.company-search button { padding: 11px 18px; border: 0; background: var(--blue); color: white; font-weight: 700; cursor: pointer; }
++.company-search button:disabled { opacity: .6; cursor: wait; }
++.company-search p { grid-column: 1 / -1; margin: 0; color: var(--muted); font-size: 12px; }
++.outlook-panel { margin: 0 30px 78px; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 46px; padding: 30px 34px; border: 1px solid var(--line); background: var(--surface); }
++.outlook-panel h2 { margin: 0 0 18px; font: 400 30px/1.15 var(--serif); }
++.outlook-panel dl { margin: 0; display: grid; gap: 14px; }
++.outlook-panel dt { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); }
++.outlook-panel dd { margin: 4px 0 0; }
++.outlook-panel ul { margin: 4px 0 0; padding-left: 18px; }
++.likelihood-band { display: inline-block; margin-right: 8px; padding: 1px 9px; border-radius: 99px; background: var(--blue); color: white; font-size: 12px; font-weight: 700; }
++.outlook-caveat { margin: 18px 0 0; color: var(--muted); font-size: 12px; }
++.outlook-narrative p { margin: 14px 0 0; }
++.citation { color: var(--blue); font-size: 12px; font-weight: 700; vertical-align: super; }
++.evidence-table-section { margin: 0 30px 78px; }
++.evidence-table-section h2 { margin: 0 0 18px; font: 400 30px/1.15 var(--serif); }
++.table-scroll { overflow-x: auto; border: 1px solid var(--line); background: var(--surface); }
++.evidence-table { width: 100%; border-collapse: collapse; font-size: 13px; }
++.evidence-table th, .evidence-table td { padding: 10px 12px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
++.evidence-table th { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); white-space: nowrap; }
++.evidence-table td:nth-child(2), .evidence-table td:nth-child(3) { white-space: nowrap; }
++.evidence-table td small { color: var(--muted); }
++.evidence-table tr.key-record td:first-child { box-shadow: inset 3px 0 0 var(--blue); font-weight: 700; }
++.evidence-table tr:target { background: var(--blue-soft); }
++.evidence-table a { color: var(--blue); font-weight: 700; white-space: nowrap; }
++@media (max-width: 800px) {
++  .company-search, .outlook-panel { grid-template-columns: 1fr; }
++  .outlook-panel, .evidence-table-section { margin-left: 16px; margin-right: 16px; }
++}
+diff --git a/apps/web/app/page.tsx b/apps/web/app/page.tsx
+index 7185245..07d2453 100644
+--- a/apps/web/app/page.tsx
++++ b/apps/web/app/page.tsx
+@@ -1,5 +1,6 @@
+ import Link from "next/link";
+ import { LiveCollection } from "@/components/LiveCollection";
++import { CompanySearch } from "@/components/CompanySearch";
+ import { getDiscoveries } from "@/lib/api";
+ 
+ export default async function OverviewPage() {
+@@ -19,6 +20,7 @@ export default async function OverviewPage() {
+         </div>
+       </div>
+ 
++      <CompanySearch />
+       <LiveCollection mode={data.mode} />
+ 
+       <section aria-labelledby="recent-signals">
+diff --git a/apps/web/components/CompanySearch.tsx b/apps/web/components/CompanySearch.tsx
+new file mode 100644
+index 0000000..be964d2
+--- /dev/null
++++ b/apps/web/components/CompanySearch.tsx
+@@ -0,0 +1,38 @@
++"use client";
++
++import { useState } from "react";
++import { useRouter } from "next/navigation";
++import { addCompanyUrl } from "@/lib/report";
++import type { AddedCompany } from "@/lib/types";
++
++export function CompanySearch() {
++  const router = useRouter();
++  const [name, setName] = useState("");
++  const [website, setWebsite] = useState("");
++  const [state, setState] = useState<"idle" | "working" | "error">("idle");
++  const [message, setMessage] = useState("");
++
++  async function submit(event: React.FormEvent) {
++    event.preventDefault();
++    if (!name.trim()) return;
++    setState("working");
++    try {
++      const response = await fetch(addCompanyUrl(name, website), { method: "POST" });
++      const body = await response.json();
++      if (!response.ok) throw new Error(typeof body.detail === "string" ? body.detail : "The company could not be added.");
++      router.push(`/companies/${(body as AddedCompany).id}`);
++    } catch (error) {
++      setState("error");
++      setMessage(error instanceof Error ? error.message : "The company could not be added.");
++    }
++  }
++
++  return (
++    <form className="company-search" onSubmit={submit} aria-label="Analyse a company">
++      <label><span>Company</span><input value={name} onChange={(event) => setName(event.target.value)} placeholder="e.g. Apple Inc." required maxLength={120} /></label>
++      <label><span>Website (optional)</span><input value={website} onChange={(event) => setWebsite(event.target.value)} placeholder="apple.com" maxLength={253} /></label>
++      <button type="submit" disabled={state === "working"}>{state === "working" ? "Starting…" : "Analyse company"}</button>
++      <p role="status">{state === "error" ? message : "Any company works. Adding its website lets SignalMap check web certificates and domain records too."}</p>
++    </form>
++  );
++}
+diff --git a/apps/web/components/InvestigationView.tsx b/apps/web/components/InvestigationView.tsx
+index 9c48fcc..4064cad 100644
+--- a/apps/web/components/InvestigationView.tsx
++++ b/apps/web/components/InvestigationView.tsx
+@@ -4,7 +4,9 @@ import { useEffect, useState } from "react";
+ import { LiveCollection } from "./LiveCollection";
+ import { reportUrl } from "@/lib/report";
+ import Link from "next/link";
+-import type { EvidenceEvent, Investigation } from "@/lib/types";
++import type { EvidenceEvent, Investigation, Report } from "@/lib/types";
++import { OutlookPanel } from "./OutlookPanel";
++import { EvidenceTable } from "./OutlookView";
+ 
+ const monthDay = (value: string) =>
+   new Intl.DateTimeFormat("en-AU", { month: "short", day: "2-digit", timeZone: "UTC" }).format(new Date(value));
+@@ -77,7 +79,7 @@ function EvidenceDrawer({ event, onClose }: { event: EvidenceEvent; onClose: ()
+   );
+ }
+ 
+-export function InvestigationView({ data }: { data: Investigation }) {
++export function InvestigationView({ data, report }: { data: Investigation; report?: Report | null }) {
+   const [selected, setSelected] = useState<EvidenceEvent | null>(null);
+   const [showNoise, setShowNoise] = useState(false);
+   const [showAllRecords, setShowAllRecords] = useState(false);
+@@ -96,6 +98,7 @@ export function InvestigationView({ data }: { data: Investigation }) {
+           {data.collection.sources.map((source) => <div className="source-lane" key={source.sourceId}><i aria-hidden="true" /><span>{sourceNames[source.sourceId] ?? source.sourceId}</span><strong>{source.recordsChecked}</strong><small>records</small></div>)}
+           <LiveCollection key={data.company.id} companyId={data.company.id} mode={data.mode} />
+         </section>
++        {report && <OutlookPanel report={report} />}
+         {data.signalStrength && <section className="strength-section" aria-labelledby="strength-heading">
+           <div className="strength-score"><span>How strong is this?</span><strong>{data.signalStrength.overall}<small>/100</small></strong><p>{data.signalStrength.label}: how likely these records are to be about the same change</p></div>
+           <div className="strength-dimensions"><h2 id="strength-heading">What affects the score</h2>{data.signalStrength.dimensions.map((dimension) => <div className="strength-row" key={dimension.id}><span>{dimension.label}</span><div className="strength-track"><i style={{ width: `${dimension.score ?? 0}%` }} /></div><strong>{dimension.score === null ? "—" : dimension.score}</strong><small>{dimension.detail}</small></div>)}</div>
+@@ -132,6 +135,8 @@ export function InvestigationView({ data }: { data: Investigation }) {
+           {showNoise && <div className="noise-breakdown">{data.filtering.buckets.map((bucket) => <div key={bucket.reason}><span>{bucket.reason}</span><strong>{bucket.count}</strong></div>)}</div>}
+         </section>
+ 
++        {report && <EvidenceTable report={report} />}
++
+         <footer className="investigation-footer"><strong>About this investigation</strong><p>{data.disclaimer}</p><div className="report-links"><a href={reportUrl(data.company.id)} target="_blank" rel="noreferrer">Open outlook report <span aria-hidden="true">↗</span></a><a href={reportUrl(data.company.id, "markdown")} download>Download as Markdown</a></div></footer>
+       </main>
+       {selected && <EvidenceDrawer event={selected} onClose={() => setSelected(null)} />}
+diff --git a/apps/web/components/OutlookPanel.tsx b/apps/web/components/OutlookPanel.tsx
+new file mode 100644
+index 0000000..3d08847
+--- /dev/null
++++ b/apps/web/components/OutlookPanel.tsx
+@@ -0,0 +1,29 @@
++import { citationParts } from "@/lib/report";
++import type { Report } from "@/lib/types";
++
++export function OutlookPanel({ report }: { report: Report }) {
++  const { outlook } = report;
++  return (
++    <section className="outlook-panel" aria-labelledby="outlook-heading">
++      <div className="outlook-facts">
++        <p className="eyebrow">Outlook</p>
++        <h2 id="outlook-heading">{outlook.possibleProject}</h2>
++        <dl>
++          <div><dt>Estimated likelihood</dt><dd><span className="likelihood-band">{outlook.likelihood.band}</span>{outlook.likelihood.meaning}</dd></div>
++          <div><dt>Activity trend</dt><dd><strong>{outlook.trend.direction}.</strong> {outlook.trend.summary}</dd></div>
++          <div><dt>Stage</dt><dd>{outlook.stage.summary}</dd></div>
++          <div><dt>What to watch for next</dt><dd><ul>{outlook.watchFor.map((item) => <li key={item}>{item}</li>)}</ul></dd></div>
++        </dl>
++        <p className="outlook-caveat">{outlook.caveat}</p>
++      </div>
++      <div className="outlook-narrative">
++        <span className="classification inferred">{report.narrativeMode === "llm" ? "Written by a language model from the cited records" : "Written from fixed rules and the cited records"}</span>
++        {report.narrativeParagraphs.map((paragraph) => (
++          <p key={paragraph}>{citationParts(paragraph).map((part, index) => typeof part === "number"
++            ? <a key={index} href={`#record-${part}`} className="citation">[{part}]</a>
++            : <span key={index}>{part}</span>)}</p>
++        ))}
++      </div>
++    </section>
++  );
++}
+diff --git a/apps/web/components/OutlookView.tsx b/apps/web/components/OutlookView.tsx
+new file mode 100644
+index 0000000..e714140
+--- /dev/null
++++ b/apps/web/components/OutlookView.tsx
+@@ -0,0 +1,48 @@
++import Link from "next/link";
++import { LiveCollection } from "./LiveCollection";
++import { OutlookPanel } from "./OutlookPanel";
++import { reportUrl } from "@/lib/report";
++import type { Report } from "@/lib/types";
++
++const when = (value: string) => value
++  ? new Intl.DateTimeFormat("en-AU", { dateStyle: "medium", timeStyle: "short", timeZone: "UTC" }).format(new Date(value))
++  : "—";
++
++// Shown for companies that have records (or none yet) but no grouped signal.
++export function OutlookView({ report }: { report: Report }) {
++  return (
++    <div className="investigation-page">
++      <header className="investigation-hero">
++        <div className="breadcrumb"><Link href="/companies">Companies</Link><span>/</span><span>{report.companyName}</span></div>
++        <div className="company-title-row"><div><p className="eyebrow">Company outlook</p><h1>{report.companyName}</h1></div><div className="source-count"><span>Records collected</span><strong>{report.evidence.length}</strong></div></div>
++      </header>
++      <main className="investigation-content">
++        <section className="source-rail" aria-label="Collection"><LiveCollection companyId={report.profileId} mode={report.mode} /></section>
++        <OutlookPanel report={report} />
++        {report.scoring.dimensions.length > 0 && <section className="strength-section"><div className="strength-score"><span>Signal strength</span><strong>{report.scoring.overall ?? "—"}<small>/100</small></strong><p>{report.scoring.label}</p></div><div className="strength-dimensions">{report.scoring.dimensions.map((d) => <div className="strength-row" key={d.label}><span>{d.label}</span><div className="strength-track"><i style={{ width: `${d.score ?? 0}%` }} /></div><strong>{d.score ?? "—"}</strong><small>{d.detail}</small></div>)}</div></section>}
++        <EvidenceTable report={report} />
++        <footer className="investigation-footer"><strong>About this outlook</strong><p>{report.disclaimer}</p><div className="report-links"><a href={reportUrl(report.profileId)} target="_blank" rel="noreferrer">Open outlook report <span aria-hidden="true">↗</span></a><a href={reportUrl(report.profileId, "markdown")} download>Download as Markdown</a></div></footer>
++      </main>
++    </div>
++  );
++}
++
++export function EvidenceTable({ report }: { report: Report }) {
++  return (
++    <section className="evidence-table-section" aria-labelledby="all-evidence">
++      <p className="eyebrow">Evidence</p>
++      <h2 id="all-evidence">All collected records ({report.evidence.length})</h2>
++      {report.evidence.length === 0 ? <p className="lede">No public records have been collected for this company yet. Run a live collection to check the public sources.</p> :
++        <div className="table-scroll"><table className="evidence-table">
++          <thead><tr><th>#</th><th>Published</th><th>First seen</th><th>Source</th><th>What it is about</th><th>Status</th><th>Record</th></tr></thead>
++          <tbody>{report.evidence.map((item) => (
++            <tr key={item.obsId} id={`record-${item.number}`} className={item.keyRecord ? "key-record" : undefined}>
++              <td>{item.number}</td><td>{when(item.publishedAt)}</td><td>{when(item.firstSeenAt)}</td>
++              <td>{item.sourceLabel}</td><td>{item.about}{item.timing && <small> · {item.timing}</small>}</td>
++              <td>{item.status}</td><td><a href={item.sourceUrl} target="_blank" rel="noreferrer">Original ↗</a></td>
++            </tr>
++          ))}</tbody>
++        </table></div>}
++    </section>
++  );
++}
+diff --git a/apps/web/lib/api.ts b/apps/web/lib/api.ts
+index 1cc3182..1ef20ad 100644
+--- a/apps/web/lib/api.ts
++++ b/apps/web/lib/api.ts
+@@ -1,4 +1,4 @@
+-import type { Company, DiscoveryResponse, Investigation, Source } from "./types";
++import type { Company, DiscoveryResponse, Investigation, Report, Source } from "./types";
+ 
+ const API_URL = process.env.BACKEND_URL ?? process.env.SIGNALMAP_API_URL ?? "http://127.0.0.1:8010";
+ 
+@@ -20,6 +20,20 @@ async function api<T>(path: string): Promise<T> {
+ export const getInvestigation = (id = "general-motors") =>
+   api<Investigation>(`/companies/${id}/investigation`);
+ 
++// A company can exist without a grouped signal, so a 404 here is an answer, not a failure.
++async function optional<T>(path: string): Promise<T | null> {
++  const response = await fetch(`${API_URL}${path}`, { cache: "no-store" }).catch(() => null);
++  if (response?.status === 404) return null;
++  if (!response?.ok) return api<T>(path);
++  return response.json() as Promise<T>;
++}
++
++export const findInvestigation = (id: string) =>
++  optional<Investigation>(`/companies/${encodeURIComponent(id)}/investigation`);
++
++export const findReport = (id: string) =>
++  optional<Report>(`/companies/${encodeURIComponent(id)}/report`);
++
+ export async function getCompanies(): Promise<Company[]> {
+   return (await api<{ companies: Company[] }>("/companies")).companies;
+ }
+diff --git a/apps/web/lib/report.test.mjs b/apps/web/lib/report.test.mjs
+index 6e0ba19..9bcd56d 100644
+--- a/apps/web/lib/report.test.mjs
++++ b/apps/web/lib/report.test.mjs
+@@ -1,6 +1,6 @@
+ import assert from "node:assert/strict";
+ import test from "node:test";
+-import { reportUrl } from "./report.ts";
++import { addCompanyUrl, citationParts, reportUrl } from "./report.ts";
+ 
+ test("report links go through the API proxy with the chosen format", () => {
+   assert.equal(reportUrl("general-motors"), "/api/companies/general-motors/report?format=html");
+@@ -11,3 +11,13 @@ test("company ids are encoded and required", () => {
+   assert.equal(reportUrl("a/b c"), "/api/companies/a%2Fb%20c/report?format=html");
+   assert.throws(() => reportUrl(" "));
+ });
++
++test("citations are split out of narrative text", () => {
++  assert.deepEqual(citationParts("Grant issued [1][2]. Later [3]."), ["Grant issued ", 1, 2, ". Later ", 3, "."]);
++  assert.deepEqual(citationParts("No citations"), ["No citations"]);
++});
++
++test("adding a company sends the name and optional website", () => {
++  assert.equal(addCompanyUrl(" Apple Inc. ", ""), "/api/companies?name=Apple+Inc.");
++  assert.equal(addCompanyUrl("Apple", "apple.com"), "/api/companies?name=Apple&domain=apple.com");
++});
+diff --git a/apps/web/lib/report.ts b/apps/web/lib/report.ts
+index 9549805..1c66b80 100644
+--- a/apps/web/lib/report.ts
++++ b/apps/web/lib/report.ts
+@@ -5,3 +5,14 @@ export function reportUrl(companyId: string, format: ReportFormat = "html"): str
+   if (!companyId.trim()) throw new Error("A company is required for a report");
+   return `/api/companies/${encodeURIComponent(companyId)}/report?format=${format}`;
+ }
++
++// Splits "text [1][2]." into plain text and citation numbers for linking.
++export function citationParts(paragraph: string): Array<string | number> {
++  return paragraph.split(/\[(\d+)\]/).map((part, index) => (index % 2 ? Number(part) : part)).filter((part) => part !== "");
++}
++
++export function addCompanyUrl(name: string, website: string): string {
++  const query = new URLSearchParams({ name: name.trim() });
++  if (website.trim()) query.append("domain", website.trim());
++  return `/api/companies?${query}`;
++}
+diff --git a/apps/web/lib/types.ts b/apps/web/lib/types.ts
+index bf27501..9570668 100644
+--- a/apps/web/lib/types.ts
++++ b/apps/web/lib/types.ts
+@@ -110,3 +110,51 @@ export type Source = {
+   description: string;
+   status: string;
+ };
++
++export type ReportEvidence = {
++  number: number;
++  obsId: string;
++  publishedAt: string;
++  firstSeenAt: string;
++  sourceLabel: string;
++  technicalLabel: string;
++  title: string;
++  about: string;
++  topics: string[];
++  timing: string;
++  keyRecord: boolean;
++  status: string;
++  sourceRecordId: string;
++  sourceUrl: string;
++};
++
++export type Report = {
++  profileId: string;
++  companyName: string;
++  mode: "snapshot" | "live";
++  generatedAt: string;
++  outlook: {
++    hasSignal: boolean;
++    possibleProject: string;
++    likelihood: { band: string; score: number | null; meaning: string };
++    trend: { direction: string; summary: string; history: Array<{ period: string; count: number }> };
++    stage: { summary: string };
++    watchFor: string[];
++    alternatives: string[];
++    notClaimed: string[];
++    caveat: string;
++  };
++  narrativeParagraphs: string[];
++  narrativeMode: string;
++  scoring: {
++    overall: number | null;
++    label: string;
++    dimensions: Array<{ label: string; score: number | null; detail: string }>;
++    recordsChecked: number | null;
++    recordsSetAside: number | null;
++  };
++  evidence: ReportEvidence[];
++  disclaimer: string;
++};
++
++export type AddedCompany = { id: string; name: string; created: boolean; domains: string[] };
+diff --git a/packages/reporting/README.md b/packages/reporting/README.md
+index 9ad359e..d5d066f 100644
+--- a/packages/reporting/README.md
++++ b/packages/reporting/README.md
+@@ -1,18 +1,17 @@
+ # reporting - slice 6 (Phoenix)
+ 
+-Turns an investigation into a `CompanyTimeline` report (see `docs/contracts/interface-contracts.md`) with numbered citations to the original public records and a disclaimer on every report.
++Turns any company's public records into an outlook report: the possible upcoming project, estimated likelihood, activity trend, stage, what to watch for, every record with its timestamps and subject, and the scoring. Every narrative paragraph cites numbered records, and every report carries the disclaimer.
+ 
+ ```python
+-from packages.reporting.reporting import build_report, to_html, to_markdown
++from packages.reporting.reporting import build_report, records_investigation, to_html, to_markdown, writer_from_env
+ 
+-report = build_report(investigation)   # dict: narrative, citations, clusters, disclaimer, ...
+-html = to_html(report)                 # self-contained page, print to PDF from the browser
+-markdown = to_markdown(report)
++report = build_report(investigation, writer=writer_from_env())
++html, markdown = to_html(report), to_markdown(report)
+ ```
+ 
+-- `RuleNarrativeWriter` (default) writes the narrative from observed claims and the rule-based explanation. No network.
+-- `LlmNarrativeWriter(complete)` wraps any `prompt -> text` function. Every paragraph must cite known records as `[1]`, `[2]`; anything else (no citations, unknown numbers, an exception) falls back to the rule writer. Tests pass a stub, so CI never calls a model.
+-- The API serves it at `GET /companies/{id}/report?format=json|markdown|html`; pass `narrative_writer=` to `create_app` to use a model.
+-- The investigation page links to the HTML report and the Markdown download.
++- `build_report` takes a live or snapshot investigation. For a company with no grouped signal, `records_investigation` builds one from its collected records.
++- **Narrative:** `writer_from_env()` uses Claude (Anthropic Messages API, default model `claude-opus-5-5`) when `ANTHROPIC_API_KEY` is set, and the rule writer otherwise. A model answer is used only if every paragraph cites real record numbers; refusals, errors or bad citations fall back to rules. Answers are cached per prompt and capped by `SIGNALMAP_LLM_MAX_CALLS` (default 200). Set `SIGNALMAP_LLM=off` to force rules, `SIGNALMAP_LLM_MODEL` to change the model. Tests never call a model.
++- **API:** `POST /companies?name=...&domain=...` finds or adds any company and starts collecting it. `GET /companies/{id}/report?format=json|markdown|html` works for every company, with or without a signal.
++- **Web:** the home page has an "Analyse company" box; each company page shows the outlook, the cited narrative and every record.
+ 
+ Tests: `python -m pytest packages/reporting apps/api/tests/test_report_api.py` and `npm --workspace apps/web test`.
+diff --git a/packages/reporting/reporting/__init__.py b/packages/reporting/reporting/__init__.py
+index ef6e2c0..8adbd08 100644
+--- a/packages/reporting/reporting/__init__.py
++++ b/packages/reporting/reporting/__init__.py
+@@ -1,11 +1,20 @@
+ from .export import to_html, to_markdown
++from .llm import complete_from_env
+ from .narrative import (
+     LlmNarrativeWriter,
+     NarrativeWriter,
+     RuleNarrativeWriter,
+ )
++from .records import records_investigation
+ from .report import DISCLAIMER, REPORT_VERSION, build_report
+ 
++
++def writer_from_env() -> NarrativeWriter:
++    """Use the configured language model when an API key is set, otherwise rules."""
++    complete = complete_from_env()
++    return LlmNarrativeWriter(complete) if complete else RuleNarrativeWriter()
++
++
+ __all__ = [
+     "DISCLAIMER",
+     "REPORT_VERSION",
+@@ -13,6 +22,9 @@ __all__ = [
+     "NarrativeWriter",
+     "RuleNarrativeWriter",
+     "build_report",
++    "complete_from_env",
++    "records_investigation",
+     "to_html",
+     "to_markdown",
++    "writer_from_env",
+ ]
+diff --git a/packages/reporting/reporting/llm.py b/packages/reporting/reporting/llm.py
+new file mode 100644
+index 0000000..5d6a623
+--- /dev/null
++++ b/packages/reporting/reporting/llm.py
+@@ -0,0 +1,91 @@
++"""Language-model client for report narratives.
++
++The narrative uses Claude through the official Anthropic SDK when an API key
++is configured. Without a key (as in CI and tests) ``complete_from_env``
++returns None and reports use the rule writer, so no test ever calls a model.
++
++Environment:
++- ``ANTHROPIC_API_KEY``: enables the model.
++- ``SIGNALMAP_LLM_MODEL``: model id, default ``claude-opus-5-5``.
++- ``SIGNALMAP_LLM``: set to ``off`` to force the rule writer.
++- ``SIGNALMAP_LLM_MAX_CALLS``: hard cap on model calls per process (default 200).
++"""
++
++from __future__ import annotations
++
++import hashlib
++import os
++from collections.abc import Callable
++from typing import Any
++
++DEFAULT_MODEL = "claude-opus-5-5"
++# Models that accept server-side refusal fallbacks with the "default" routing.
++FALLBACK_MODELS = {"claude-opus-5-5", "claude-opus-5", "claude-fable-5-1", "claude-sonnet-5-5"}
++
++SYSTEM_PROMPT = (
++    "You write short, neutral outlook summaries for SignalMap, a tool that estimates what a "
++    "company may be preparing from public records. Use only the facts you are given, cite "
++    "record numbers in square brackets, never present an estimate as a confirmed plan, and "
++    "never give investment, legal or financial advice. Reply with the summary text only."
++)
++
++
++class ModelRefusedError(RuntimeError):
++    """The model declined the request; the caller falls back to rules."""
++
++
++def anthropic_complete(client: Any, *, model: str = DEFAULT_MODEL) -> Callable[[str], str]:
++    """Return a prompt -> text function backed by the Anthropic Messages API."""
++
++    def complete(prompt: str) -> str:
++        options: dict[str, Any] = {}
++        if model in FALLBACK_MODELS:
++            options = {"betas": ["server-side-fallback-2026-07-01"], "fallbacks": "default"}
++        response = client.beta.messages.create(
++            model=model,
++            max_tokens=16000,
++            system=SYSTEM_PROMPT,
++            messages=[{"role": "user", "content": prompt}],
++            output_config={"effort": "medium"},
++            **options,
++        )
++        if response.stop_reason == "refusal":
++            raise ModelRefusedError("the model declined to write this narrative")
++        return "".join(block.text for block in response.content if block.type == "text")
++
++    return complete
++
++
++def cached_and_capped(complete: Callable[[str], str], *, max_calls: int) -> Callable[[str], str]:
++    """Reuse answers for identical prompts and stop calling the model after ``max_calls``."""
++    cache: dict[str, str] = {}
++    calls = 0
++
++    def wrapped(prompt: str) -> str:
++        nonlocal calls
++        key = hashlib.sha256(prompt.encode()).hexdigest()
++        if key in cache:
++            return cache[key]
++        if calls >= max_calls:
++            raise RuntimeError("language model usage cap reached")
++        calls += 1
++        cache[key] = complete(prompt)
++        return cache[key]
++
++    return wrapped
++
++
++def complete_from_env(environ: Any = os.environ) -> Callable[[str], str] | None:
++    """Build the configured model client, or None to use the rule writer."""
++    if str(environ.get("SIGNALMAP_LLM", "")).lower() in {"0", "off", "false", "no", "rules"}:
++        return None
++    if not environ.get("ANTHROPIC_API_KEY"):
++        return None
++    try:
++        import anthropic
++    except ImportError:
++        return None
++    client = anthropic.Anthropic(timeout=90.0)
++    model = str(environ.get("SIGNALMAP_LLM_MODEL") or DEFAULT_MODEL)
++    max_calls = int(environ.get("SIGNALMAP_LLM_MAX_CALLS") or 200)
++    return cached_and_capped(anthropic_complete(client, model=model), max_calls=max_calls)
+diff --git a/packages/reporting/reporting/narrative.py b/packages/reporting/reporting/narrative.py
+index 7c56e91..cb7432a 100644
+--- a/packages/reporting/reporting/narrative.py
++++ b/packages/reporting/reporting/narrative.py
+@@ -58,6 +58,8 @@ class RuleNarrativeWriter:
+     ) -> str:
+         company = str(investigation["company"]["name"])
+         marks = "".join(f"[{record['number']}]" for record in key_records)
++        if not outlook.get("hasSignal", True):
++            return _no_signal_narrative(company, key_records, outlook, marks)
+ 
+         project = _lower_first(str(outlook.get("possibleProject") or "an unannounced project").rstrip("."))
+         project = re.sub(r"^possible\s+", "", project)
+@@ -99,6 +101,21 @@ class RuleNarrativeWriter:
+         return "\n\n".join(paragraphs)
+ 
+ 
++def _no_signal_narrative(
++    company: str, records: Sequence[Mapping[str, Any]], outlook: Mapping[str, Any], marks: str
++) -> str:
++    trend = outlook.get("trend") or {}
++    opening = _cited(
++        f"SignalMap has not found related records from independent public sources for {company}, "
++        "so it does not estimate an upcoming project yet",
++        marks,
++    )
++    if trend.get("currentCount") is not None:
++        opening += " " + _sentence(f"Activity is {str(trend['direction']).lower()}: {trend['summary']}")
++    latest = " ".join(_cited(f"{record['publishedAt'][:10]}, {record['sourceLabel']}: {record['about']}", f"[{record['number']}]") for record in records)
++    return f"{opening}\n\nThe latest public records are: {latest}"
++
++
+ class LlmNarrativeWriter:
+     """Ask a language model for the narrative, falling back to rules if it misbehaves.
+ 
+@@ -146,9 +163,15 @@ def build_prompt(
+     likelihood = outlook.get("likelihood") or {}
+     not_claimed = "; ".join(str(item) for item in outlook.get("notClaimed") or [])
+     alternatives = "; ".join(str(item) for item in outlook.get("alternatives") or [])
+-    return (
++    task = (
+         f"Write a short, neutral outlook (three paragraphs, under 200 words) estimating what upcoming "
+-        f"project {company} may be preparing, based only on these public records.\n\n"
++        f"project {company} may be preparing, based only on these public records."
++        if outlook.get("hasSignal", True) else
++        f"Write a short, neutral note (two paragraphs, under 150 words) explaining that SignalMap has not "
++        f"found related records for {company} yet, describing the latest records and the activity trend."
++    )
++    return (
++        f"{task}\n\n"
+         f"Records:\n{records}\n\n"
+         f"Possible project: {outlook.get('possibleProject')}\n"
+         f"Estimated likelihood: {likelihood.get('meaning')}\n"
+diff --git a/packages/reporting/reporting/outlook.py b/packages/reporting/reporting/outlook.py
+index d4e9bce..d7379b3 100644
+--- a/packages/reporting/reporting/outlook.py
++++ b/packages/reporting/reporting/outlook.py
+@@ -35,7 +35,21 @@ def build_outlook(
+ ) -> dict[str, Any]:
+     interpretation = investigation.get("interpretation") or {}
+     company = str(investigation["company"]["name"])
++    if not key_records:
++        records = list(investigation.get("allEvents") or [])
++        return {
++            "hasSignal": False,
++            "possibleProject": "No upcoming project detected yet",
++            "likelihood": {"band": "Not enough evidence", "score": None, "meaning": "SignalMap has not found related records from independent public sources, so it cannot estimate an upcoming project."},
++            "trend": _trend(investigation.get("baseline") or {}),
++            "stage": {"preconditionRecords": 0, "keyRecords": 0, "summary": "No grouped records yet."},
++            "watchFor": _watch_for(records) if records else ["Any public record about this company, such as a new certificate, regulatory filing or government notice"],
++            "alternatives": [],
++            "notClaimed": list(interpretation.get("notClaimed") or []),
++            "caveat": f"No estimate is made for {company} until related public records appear together.",
++        }
+     return {
++        "hasSignal": True,
+         "possibleProject": str(interpretation.get("title") or investigation.get("headline") or ""),
+         "likelihood": _likelihood(strength),
+         "trend": _trend(investigation.get("baseline") or {}),
+diff --git a/packages/reporting/reporting/records.py b/packages/reporting/reporting/records.py
+new file mode 100644
+index 0000000..57dc23b
+--- /dev/null
++++ b/packages/reporting/reporting/records.py
+@@ -0,0 +1,97 @@
++"""Build an investigation-shaped view for a company that has no grouped signal yet.
++
++The live investigation only exists once records from independent sources
++cluster together. Any other company still deserves an outlook: what has been
++collected, how activity is trending, and what to watch for.
++"""
++
++from __future__ import annotations
++
++from collections.abc import Callable, Mapping, Sequence
++from datetime import datetime, timedelta, timezone
++from typing import Any
++
++RoutineCheck = Callable[[Mapping[str, Any]], Mapping[str, Any]]
++
++
++def records_investigation(
++    company: Mapping[str, Any],
++    events: Sequence[Mapping[str, Any]],
++    *,
++    source_labels: Mapping[str, str],
++    noise_decision: RoutineCheck | None = None,
++    now: datetime | None = None,
++    mode: str = "live",
++) -> dict[str, Any]:
++    """``company`` needs ``id``, ``name`` and optionally ``industry``."""
++    now = now or datetime.now(timezone.utc)
++    records = sorted(events, key=lambda event: str(event["officialPublishedAt"]))
++    presented = [_present(event, source_labels, noise_decision) for event in records]
++    excluded = sum(item["analysis"]["noiseFilter"].get("kept") is False for item in presented)
++    name = str(company["name"])
++    return {
++        "mode": mode,
++        "datasetLabel": "Collected public records",
++        "company": {"id": str(company["id"]), "name": name, "industry": str(company.get("industry") or "Company")},
++        "headline": f"No grouped signal for {name} yet",
++        "events": [],
++        "allEvents": presented,
++        "baseline": _baseline(records, now),
++        "filtering": {
++            "checked": len(records),
++            "filtered": excluded,
++            "retained": len(records) - excluded,
++            "buckets": [{"reason": "Routine records excluded from signals", "count": excluded}] if excluded else [],
++        },
++        "correlation": {"reasons": []},
++        "interpretation": {"title": "", "notClaimed": ["Any upcoming project: no related records from independent sources have been found together yet"]},
++        "disclaimer": f"SignalMap has not found related records from independent public sources for {name} yet.",
++    }
++
++
++def _present(
++    event: Mapping[str, Any], labels: Mapping[str, str], noise_decision: RoutineCheck | None
++) -> dict[str, Any]:
++    noise = dict(noise_decision(event)) if noise_decision else {"kept": True, "filterReasons": []}
++    return {
++        **event,
++        "analysis": {
++            **(event.get("analysis") or {}),
++            "sourceLabel": labels.get(str(event["sourceId"]), str(event["sourceId"])),
++            "noiseFilter": noise,
++            "retentionReasons": list(noise.get("filterReasons") or []) if noise.get("kept") is False else ["Matched to this company"],
++        },
++    }
++
++
++def _baseline(events: Sequence[Mapping[str, Any]], now: datetime) -> dict[str, Any]:
++    """Six calendar months of history plus the latest 30 days, like the live investigation."""
++    current_start = now - timedelta(days=30)
++    dates = [_parse(str(event["officialPublishedAt"])) for event in events]
++    months: list[tuple[int, int]] = []
++    year, month = current_start.year, current_start.month
++    for _ in range(6):
++        month -= 1
++        if month == 0:
++            year, month = year - 1, 12
++        months.append((year, month))
++    months.reverse()
++    history = [
++        {"period": datetime(y, m, 1, tzinfo=timezone.utc).strftime("%b"), "count": sum(1 for d in dates if (d.year, d.month) == (y, m) and d < current_start)}
++        for y, m in months
++    ]
++    current = sum(1 for d in dates if d >= current_start)
++    history.append({"period": "30d", "count": current, "current": True})
++    past = [point["count"] for point in history[:-1]]
++    average = round(sum(past) / len(past), 2) if past else 0.0
++    return {
++        "history": history,
++        "historicalAverage": average,
++        "typicalLabel": f"About {average:.1f} records a month",
++        "currentLabel": f"{current} records in the last 30 days",
++    }
++
++
++def _parse(value: str) -> datetime:
++    parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
++    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+diff --git a/packages/reporting/reporting/report.py b/packages/reporting/reporting/report.py
+index b65f9f1..ea60fff 100644
+--- a/packages/reporting/reporting/report.py
++++ b/packages/reporting/reporting/report.py
+@@ -45,8 +45,6 @@ def build_report(
+     (the cached snapshot keeps its score in the discovery ranking).
+     """
+     key_records = _sorted(investigation.get("events") or [])
+-    if not key_records:
+-        raise ValueError("investigation has no public records to report on")
+     all_records = _sorted(investigation.get("allEvents") or key_records)
+     key_ids = {str(record["eventId"]) for record in key_records}
+     listed = {str(record["eventId"]) for record in all_records}
+@@ -62,10 +60,15 @@ def build_report(
+     outlook = build_outlook(investigation, key_records, strength)
+ 
+     writer = writer or RuleNarrativeWriter()
+-    narrative = writer.write(investigation, key_evidence, outlook)
+-    check_narrative(narrative, evidence)
+-
+-    dates = [item["publishedAt"] for item in evidence]
++    # Without a grouped signal the narrative describes the latest records instead.
++    narrative_records = key_evidence or evidence[-5:]
++    if evidence:
++        narrative = writer.write(investigation, narrative_records, outlook)
++        check_narrative(narrative, evidence)
++    else:
++        narrative = f"SignalMap has not collected any public records for {company['name']} yet. Run a collection to check the public sources."
++
++    dates = [item["publishedAt"] for item in evidence] or [_iso(generated_at or datetime.now(timezone.utc))]
+     return {
+         "profileId": str(company["id"]),
+         "companyName": str(company["name"]),
+@@ -76,9 +79,10 @@ def build_report(
+         "outlook": outlook,
+         "narrative": narrative,
+         "narrativeParagraphs": paragraphs_of(narrative),
+-        "narrativeMode": writer.mode,
++        "narrativeMode": writer.mode if evidence else "rules",
++        "mode": str(investigation.get("mode") or "live"),
+         "scoring": _scoring(investigation, strength),
+-        "clusters": [_cluster(investigation, key_records, numbers, strength)],
++        "clusters": [_cluster(investigation, key_records, numbers, strength)] if key_records else [],
+         "evidence": evidence,
+         "citations": [
+             {"number": item["number"], "obsId": item["obsId"], "sourceUrl": item["sourceUrl"], "observedAt": item["publishedAt"]}
+diff --git a/packages/reporting/tests/test_records_and_llm.py b/packages/reporting/tests/test_records_and_llm.py
+new file mode 100644
+index 0000000..7afce8c
+--- /dev/null
++++ b/packages/reporting/tests/test_records_and_llm.py
+@@ -0,0 +1,128 @@
++from __future__ import annotations
++
++from datetime import datetime, timezone
++from types import SimpleNamespace
++
++import pytest
++from reporting import build_report, records_investigation
++from reporting.llm import (
++    DEFAULT_MODEL,
++    ModelRefusedError,
++    anthropic_complete,
++    cached_and_capped,
++    complete_from_env,
++)
++
++NOW = datetime(2026, 10, 1, tzinfo=timezone.utc)
++
++
++def raw_event(event_id: str, source: str, date: str) -> dict:
++    return {
++        "eventId": event_id,
++        "sourceId": source,
++        "sourceRecordUrl": f"https://example.gov/{event_id}",
++        "officialPublishedAt": date,
++        "subject": {"title": f"Title {event_id}", "summary": f"Summary {event_id}"},
++        "evidence": {"observedClaims": [{"text": f"Claim {event_id}"}]},
++    }
++
++
++def test_records_investigation_lists_records_and_builds_monthly_history() -> None:
++    events = [
++        raw_event("a", "global_certificate_transparency", "2026-09-20T00:00:00Z"),
++        raw_event("b", "us_federal_register", "2026-05-03T00:00:00Z"),
++        raw_event("c", "global_certificate_transparency", "2026-08-10T00:00:00Z"),
++    ]
++    investigation = records_investigation(
++        {"id": "apple", "name": "Apple Inc."},
++        events,
++        source_labels={"global_certificate_transparency": "Web certificates"},
++        noise_decision=lambda event: {"kept": event["eventId"] != "c", "filterReasons": ["Routine renewal"]},
++        now=NOW,
++    )
++
++    assert investigation["events"] == []
++    assert [event["eventId"] for event in investigation["allEvents"]] == ["b", "c", "a"]
++    assert investigation["allEvents"][2]["analysis"]["sourceLabel"] == "Web certificates"
++    assert investigation["allEvents"][0]["analysis"]["sourceLabel"] == "us_federal_register"
++    history = investigation["baseline"]["history"]
++    assert [point["period"] for point in history] == ["Mar", "Apr", "May", "Jun", "Jul", "Aug", "30d"]
++    assert [point["count"] for point in history] == [0, 0, 1, 0, 0, 1, 1]
++    assert investigation["filtering"] == {"checked": 3, "filtered": 1, "retained": 2, "buckets": [{"reason": "Routine records excluded from signals", "count": 1}]}
++
++    result = build_report(investigation, generated_at=NOW)
++    assert [item["status"] for item in result["evidence"]] == ["Supporting record", "Excluded as routine", "Supporting record"]
++    assert result["outlook"]["trend"]["direction"] == "Steady"
++
++
++class FakeMessages:
++    def __init__(self, response) -> None:
++        self.response = response
++        self.calls: list[dict] = []
++
++    def create(self, **kwargs):
++        self.calls.append(kwargs)
++        return self.response
++
++
++def fake_client(text: str = "Narrative [1].", stop_reason: str = "end_turn"):
++    response = SimpleNamespace(
++        stop_reason=stop_reason,
++        content=[SimpleNamespace(type="thinking", text=""), SimpleNamespace(type="text", text=text)],
++    )
++    return SimpleNamespace(beta=SimpleNamespace(messages=FakeMessages(response)))
++
++
++def test_anthropic_complete_sends_prompt_and_returns_text() -> None:
++    client = fake_client()
++
++    assert anthropic_complete(client)("Prompt") == "Narrative [1]."
++    call = client.beta.messages.calls[0]
++    assert call["model"] == DEFAULT_MODEL == "claude-opus-5-5"
++    assert call["messages"] == [{"role": "user", "content": "Prompt"}]
++    assert call["fallbacks"] == "default"
++    assert call["betas"] == ["server-side-fallback-2026-07-01"]
++    assert "investment" in call["system"]
++
++
++def test_anthropic_complete_skips_fallbacks_for_other_models() -> None:
++    client = fake_client()
++
++    anthropic_complete(client, model="claude-haiku-4-5")("Prompt")
++
++    assert "fallbacks" not in client.beta.messages.calls[0]
++
++
++def test_refusal_raises_so_the_report_falls_back_to_rules() -> None:
++    with pytest.raises(ModelRefusedError):
++        anthropic_complete(fake_client(stop_reason="refusal"))("Prompt")
++
++
++def test_cache_reuses_answers_and_cap_stops_calls() -> None:
++    calls: list[str] = []
++
++    def model(prompt: str) -> str:
++        calls.append(prompt)
++        return prompt.upper()
++
++    capped = cached_and_capped(model, max_calls=2)
++    assert capped("a") == "A"
++    assert capped("a") == "A"
++    assert capped("b") == "B"
++    with pytest.raises(RuntimeError):
++        capped("c")
++    assert calls == ["a", "b"]
++
++
++@pytest.mark.parametrize(
++    "environ",
++    [{}, {"ANTHROPIC_API_KEY": "key", "SIGNALMAP_LLM": "off"}],
++)
++def test_no_key_or_switched_off_means_rules(environ: dict) -> None:
++    assert complete_from_env(environ) is None
++
++
++def test_key_enables_the_model_client() -> None:
++    pytest.importorskip("anthropic")
++
++    assert callable(complete_from_env({"ANTHROPIC_API_KEY": "test-key"}))
+diff --git a/packages/reporting/tests/test_report.py b/packages/reporting/tests/test_report.py
+index 29cd5af..0f02a19 100644
+--- a/packages/reporting/tests/test_report.py
++++ b/packages/reporting/tests/test_report.py
+@@ -199,9 +199,27 @@ def test_rule_writer_accepts_a_list_summary() -> None:
+     assert "consistent with testing" in build_report(data, generated_at=GENERATED)["narrative"]
+ 
+ 
+-def test_report_without_key_records_is_refused() -> None:
+-    with pytest.raises(ValueError):
+-        report(events=[])
++def test_company_without_grouped_signal_still_gets_an_outlook() -> None:
++    result = report(events=[])
++
++    assert result["outlook"]["hasSignal"] is False
++    assert result["outlook"]["likelihood"]["band"] == "Not enough evidence"
++    assert result["clusters"] == []
++    assert len(result["evidence"]) == 4
++    first, second = result["narrativeParagraphs"]
++    assert first.startswith("SignalMap has not found related records")
++    assert "[1][2][3][4]" in first
++    assert "2026-08-12, Label us_nhtsa_vpic: NHTSA lists a second trim [4]." in second
++
++
++def test_company_with_no_records_gets_an_empty_outlook() -> None:
++    result = report(events=[], allEvents=[])
++
++    assert result["evidence"] == []
++    assert "has not collected any public records" in result["narrative"]
++    assert result["disclaimer"].startswith(DISCLAIMER)
++    assert "SignalMap outlook: Acme Motors" in to_html(result)
++    assert "## All evidence" in to_markdown(result)
+ 
+ 
+ def test_llm_writer_uses_model_text_when_citations_are_valid() -> None:
+diff --git a/requirements.txt b/requirements.txt
+index ded4e17..2ad992c 100644
+--- a/requirements.txt
++++ b/requirements.txt
+@@ -2,3 +2,4 @@ fastapi>=0.116,<0.117
+ uvicorn>=0.35,<1
+ requests>=2.32,<3
+ tzdata>=2025.2; sys_platform == "win32"
++anthropic>=1.11,<2

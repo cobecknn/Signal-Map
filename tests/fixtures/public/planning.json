@@ -1,0 +1,14 @@
+[
+  {
+    "source_record_id": "DA-2026-1001",
+    "applicant_name": "Example Systems Pty Ltd",
+    "company_id": "au-acn:123456789",
+    "lodged_at": "2026-08-02T00:00:00Z",
+    "description": "Data centre cooling plant extension",
+    "status": "under assessment",
+    "estimated_cost": 2500000,
+    "address": "Example Industrial Estate, NSW",
+    "topics": ["data centre", "cooling"],
+    "url": "https://www.planningportal.nsw.gov.au/opendata/application/DA-2026-1001"
+  }
+]

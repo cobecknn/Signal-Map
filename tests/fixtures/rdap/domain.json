@@ -1,0 +1,16 @@
+{
+  "objectClassName": "domain",
+  "handle": "EXAMPLE-ORBIT-1",
+  "ldhName": "orbit-preview.example",
+  "status": ["active"],
+  "events": [
+    {"eventAction": "registration", "eventDate": "2026-08-09T00:00:00Z"},
+    {"eventAction": "last changed", "eventDate": "2026-08-10T00:00:00Z"}
+  ],
+  "entities": [
+    {
+      "roles": ["registrar"],
+      "vcardArray": ["vcard", [["fn", {}, "text", "Example Registrar"]]]
+    }
+  ]
+}

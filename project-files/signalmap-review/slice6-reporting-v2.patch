@@ -1,0 +1,1306 @@
+diff --git a/apps/api/main.py b/apps/api/main.py
+index c3dc790..872760d 100644
+--- a/apps/api/main.py
++++ b/apps/api/main.py
+@@ -9,6 +9,7 @@ from datetime import datetime, timedelta, timezone
+ from pathlib import Path
+ 
+ from fastapi import FastAPI, HTTPException, Query
++from fastapi.responses import HTMLResponse, PlainTextResponse
+ 
+ from apps.api.collection_jobs import CollectionJobs
+ from packages.collectors.signalmap_collectors.automotive_demo import (
+@@ -28,6 +29,12 @@ from packages.collectors.signalmap_collectors.investigation import (
+ )
+ from packages.collectors.signalmap_collectors.store import EvidenceStore
+ from packages.collectors.signalmap_collectors.timeline import build_timeline
++from packages.reporting.reporting import (
++    NarrativeWriter,
++    build_report,
++    to_html,
++    to_markdown,
++)
+ 
+ ROOT = Path(__file__).parents[2]
+ UNIVERSE = ROOT / "config" / "automotive-universe.json"
+@@ -39,6 +46,7 @@ def create_app(
+     catalog_path: str | Path | None = None,
+     demo_mode: bool | None = None,
+     auto_collect: bool | None = None,
++    narrative_writer: NarrativeWriter | None = None,
+ ) -> FastAPI:
+     database = Path(database_path or os.environ.get("SIGNALMAP_DB", "signalmap.sqlite"))
+     catalog_file = Path(catalog_path or ROOT / "config" / "sources" / "catalog.json")
+@@ -157,6 +165,34 @@ def create_app(
+     @app.get("/companies/{company_id}/investigation")
+     @app.get("/demo/companies/{company_id}/investigation", include_in_schema=False)
+     async def investigation(company_id: str) -> dict:
++        return load_investigation(company_id)
++
++    @app.get("/companies/{company_id}/report", response_model=None)
++    async def report(
++        company_id: str, format: str = Query("json", pattern="^(json|markdown|html)$")
++    ) -> dict | HTMLResponse | PlainTextResponse:
++        data = load_investigation(company_id)
++        strength = None
++        if demo_enabled and "signalStrength" not in data:
++            # The cached snapshot keeps its score in the discovery ranking.
++            strength = next(
++                (item.get("signalStrength") for item in discovery_snapshot()["rankings"]
++                 if item["entityRef"].split(":")[-1] == company_id),
++                None,
++            )
++        result = build_report(data, writer=narrative_writer, signal_strength=strength)
++        filename = f"signalmap-{company_id}-report"
++        if format == "html":
++            return HTMLResponse(to_html(result), headers={"Content-Disposition": f'inline; filename="{filename}.html"'})
++        if format == "markdown":
++            return PlainTextResponse(
++                to_markdown(result),
++                media_type="text/markdown; charset=utf-8",
++                headers={"Content-Disposition": f'attachment; filename="{filename}.md"'},
++            )
++        return result
++
++    def load_investigation(company_id: str) -> dict:
+         if demo_enabled:
+             if company_id != "general-motors":
+                 raise HTTPException(status_code=404, detail="Company signal not found")
+diff --git a/apps/api/tests/test_report_api.py b/apps/api/tests/test_report_api.py
+new file mode 100644
+index 0000000..661b7e6
+--- /dev/null
++++ b/apps/api/tests/test_report_api.py
+@@ -0,0 +1,82 @@
++import asyncio
++
++import httpx
++
++from apps.api.main import create_app
++from packages.reporting.reporting import DISCLAIMER, LlmNarrativeWriter
++
++
++def get(app, path: str, *, params: dict | None = None) -> httpx.Response:
++    async def request() -> httpx.Response:
++        transport = httpx.ASGITransport(app=app)
++        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
++            return await client.get(path, params=params)
++
++    return asyncio.run(request())
++
++
++def test_report_returns_cited_company_timeline(tmp_path) -> None:
++    app = create_app(database_path=tmp_path / "report.sqlite", demo_mode=True)
++
++    payload = get(app, "/companies/general-motors/report").json()
++
++    assert payload["profileId"] == "general-motors"
++    assert payload["disclaimer"].startswith(DISCLAIMER)
++    assert [citation["number"] for citation in payload["citations"]] == [1, 2, 3]
++    assert payload["clusters"][0]["signals"] == [citation["obsId"] for citation in payload["citations"]]
++    assert all(item["publishedAt"] and item["about"] for item in payload["evidence"])
++    # The snapshot's score lives in the discovery ranking and is carried into the report.
++    assert payload["scoring"]["overall"] == 59
++    assert payload["outlook"]["likelihood"]["band"] == "Moderate"
++
++
++def test_report_exports_html_and_markdown(tmp_path) -> None:
++    app = create_app(database_path=tmp_path / "report.sqlite", demo_mode=True)
++
++    html = get(app, "/companies/general-motors/report", params={"format": "html"})
++    markdown = get(app, "/companies/general-motors/report", params={"format": "markdown"})
++
++    assert html.headers["content-type"].startswith("text/html")
++    assert "SignalMap outlook: General Motors" in html.text
++    assert 'id="source-3"' in html.text
++    assert markdown.headers["content-type"].startswith("text/markdown")
++    assert "attachment" in markdown.headers["content-disposition"]
++    assert DISCLAIMER in markdown.text
++
++
++def test_report_rejects_unknown_company_and_format(tmp_path) -> None:
++    app = create_app(database_path=tmp_path / "report.sqlite", demo_mode=True)
++
++    assert get(app, "/companies/unknown/report").status_code == 404
++    assert get(app, "/companies/general-motors/report", params={"format": "pdf"}).status_code == 422
++
++
++def test_report_uses_the_configured_narrative_writer(tmp_path) -> None:
++    writer = LlmNarrativeWriter(lambda _: "Three public records mention General Motors [1][2][3].")
++    app = create_app(database_path=tmp_path / "report.sqlite", demo_mode=True, narrative_writer=writer)
++
++    payload = get(app, "/companies/general-motors/report").json()
++
++    assert payload["narrativeMode"] == "llm"
++    assert payload["narrative"] == "Three public records mention General Motors [1][2][3]."
++
++
++def test_live_report_lists_every_record_including_excluded_ones(tmp_path, monkeypatch) -> None:
++    from packages.collectors.signalmap_collectors.automotive_demo import (
++        demo_public_events,
++    )
++    from packages.collectors.signalmap_collectors.store import EvidenceStore
++
++    events = demo_public_events()
++    ct = next(event for event in events if event["sourceId"] == "global_certificate_transparency")
++    ct["evidence"]["capturedFields"] = {"DNS names": ["mail.onstar.com"]}
++    monkeypatch.setattr(EvidenceStore, "current_events", lambda self: events)
++    app = create_app(database_path=tmp_path / "live.sqlite", demo_mode=False, auto_collect=False)
++
++    payload = get(app, "/companies/general-motors/report").json()
++
++    assert len(payload["evidence"]) == 3
++    statuses = {item["obsId"]: item["status"] for item in payload["evidence"]}
++    assert statuses[ct["eventId"]] == "Excluded as routine"
++    assert list(statuses.values()).count("Key record") == 2
++    assert payload["scoring"]["dimensions"]
+diff --git a/apps/web/app/globals.css b/apps/web/app/globals.css
+index 4efd14e..188ae5f 100644
+--- a/apps/web/app/globals.css
++++ b/apps/web/app/globals.css
+@@ -207,6 +207,8 @@ h1 { margin-bottom: 18px; font-family: var(--serif); font-size: clamp(45px, 5vw,
+ .noise-breakdown small { display: block; margin-top: 12px; color: var(--muted); }
+ .investigation-footer { margin: 0 30px; padding: 30px 0 65px; display: grid; grid-template-columns: 190px 1fr auto; gap: 35px; border-top: 1px solid var(--line); color: var(--muted); font-size: 11px; }
+ .investigation-footer p { margin: 0; }
++.report-links { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
++.report-links a { color: var(--blue); font-weight: 700; border-bottom: 1px solid #a9aaa7; padding-bottom: 2px; }
+ 
+ .drawer-layer { position: fixed; inset: 0; z-index: 100; }
+ .drawer-backdrop { position: absolute; inset: 0; border: 0; background: rgba(20,22,20,.45); cursor: default; }
+diff --git a/apps/web/app/page.tsx b/apps/web/app/page.tsx
+index 31a031f..7185245 100644
+--- a/apps/web/app/page.tsx
++++ b/apps/web/app/page.tsx
+@@ -9,9 +9,9 @@ export default async function OverviewPage() {
+     <div className="page overview-page">
+       <div className="page-intro split-intro">
+         <div>
+-          <p className="eyebrow">Investigation queue</p>
+-          <h1>Public changes worth a closer look.</h1>
+-          <p className="lede">SignalMap checks recent public records against each company’s past activity, then shows exactly why a change may be worth reviewing.</p>
++          <p className="eyebrow">Company outlook</p>
++          <h1>What companies may be preparing next.</h1>
++          <p className="lede">SignalMap checks recent public records against each company’s past activity, then estimates what new project or activity the changes may point to, with every record cited.</p>
+         </div>
+         <div className="queue-summary" aria-label="Queue summary">
+           <span>{data.companies.length}</span>
+@@ -23,7 +23,7 @@ export default async function OverviewPage() {
+ 
+       <section aria-labelledby="recent-signals">
+         <div className="section-heading">
+-          <div><p className="eyebrow">Recent signals</p><h2 id="recent-signals">Worth investigating</h2></div>
++          <div><p className="eyebrow">Recent signals</p><h2 id="recent-signals">Possible upcoming projects</h2></div>
+           <span className="updated">Latest public-record findings</span>
+         </div>
+         {data.companies.map((company, index) => {
+@@ -33,8 +33,8 @@ export default async function OverviewPage() {
+             <div className="company-monogram" aria-hidden="true">{company.name.split(/\s+/).slice(0, 2).map((part) => part[0]).join("").toUpperCase()}</div>
+             <div className="signal-company"><strong>{company.name}</strong><span>{company.industry} · priority {String(index + 1).padStart(2, "0")}</span></div>
+             <div className="signal-change"><span className="column-label">What changed</span><strong>Activity appeared in {ranking.independentSources} different public sources.</strong></div>
+-            <div className="signal-meaning"><span className="column-label">How strong is it?</span><strong>{ranking.signalStrength ? `${ranking.signalStrength.overall}/100 · ${ranking.signalStrength.label}` : "Check the records"}</strong><span className="source-line">{ranking.baselineReady ? "Compared with past activity" : "Still collecting enough history"}</span></div>
+-            <div className="investigate-link">Open investigation <span aria-hidden="true">→</span></div>
++            <div className="signal-meaning"><span className="column-label">Estimated likelihood</span><strong>{ranking.signalStrength ? `${ranking.signalStrength.overall}/100 · ${ranking.signalStrength.label}` : "Check the records"}</strong><span className="source-line">{ranking.baselineReady ? "Compared with past activity" : "Still collecting enough history"}</span></div>
++            <div className="investigate-link">Open outlook <span aria-hidden="true">→</span></div>
+           </Link>;
+         })}
+         {!data.companies.length && <p className="lede">No investigations yet. Collection may still be running, or the collected records may not meet the threshold. Findings appear here when records from independent sources qualify.</p>}
+diff --git a/apps/web/components/InvestigationView.tsx b/apps/web/components/InvestigationView.tsx
+index 8376988..9c48fcc 100644
+--- a/apps/web/components/InvestigationView.tsx
++++ b/apps/web/components/InvestigationView.tsx
+@@ -2,6 +2,7 @@
+ 
+ import { useEffect, useState } from "react";
+ import { LiveCollection } from "./LiveCollection";
++import { reportUrl } from "@/lib/report";
+ import Link from "next/link";
+ import type { EvidenceEvent, Investigation } from "@/lib/types";
+ 
+@@ -85,8 +86,8 @@ export function InvestigationView({ data }: { data: Investigation }) {
+     <div className="investigation-page">
+       <header className="investigation-hero">
+         <div className="breadcrumb"><Link href="/companies">Companies</Link><span>/</span><span>{data.company.name}</span></div>
+-        <div className="company-title-row"><div><p className="eyebrow">Company investigation</p><h1>{data.company.name}</h1><div className="company-meta"><span>{data.company.industry}</span><span>{data.company.monitoredPeriod}</span></div></div><div className="source-count"><span>Sources used</span><strong>{data.collection.sources.length}</strong></div></div>
+-        <div className="finding-banner"><div className="finding-mark" aria-hidden="true"><span /></div><div><p className="finding-label">Current finding</p><h2>{data.headline}</h2><p>{data.summary}</p></div><a href="#evidence">Review evidence <span aria-hidden="true">↓</span></a></div>
++        <div className="company-title-row"><div><p className="eyebrow">Company outlook</p><h1>{data.company.name}</h1><div className="company-meta"><span>{data.company.industry}</span><span>{data.company.monitoredPeriod}</span></div></div><div className="source-count"><span>Sources used</span><strong>{data.collection.sources.length}</strong></div></div>
++        <div className="finding-banner"><div className="finding-mark" aria-hidden="true"><span /></div><div><p className="finding-label">Possible upcoming activity</p><h2>{data.headline}</h2><p>{data.summary}</p></div><a href="#evidence">Review evidence <span aria-hidden="true">↓</span></a></div>
+       </header>
+ 
+       <main className="investigation-content">
+@@ -131,7 +132,7 @@ export function InvestigationView({ data }: { data: Investigation }) {
+           {showNoise && <div className="noise-breakdown">{data.filtering.buckets.map((bucket) => <div key={bucket.reason}><span>{bucket.reason}</span><strong>{bucket.count}</strong></div>)}</div>}
+         </section>
+ 
+-        <footer className="investigation-footer"><strong>About this investigation</strong><p>{data.disclaimer}</p></footer>
++        <footer className="investigation-footer"><strong>About this investigation</strong><p>{data.disclaimer}</p><div className="report-links"><a href={reportUrl(data.company.id)} target="_blank" rel="noreferrer">Open outlook report <span aria-hidden="true">↗</span></a><a href={reportUrl(data.company.id, "markdown")} download>Download as Markdown</a></div></footer>
+       </main>
+       {selected && <EvidenceDrawer event={selected} onClose={() => setSelected(null)} />}
+     </div>
+diff --git a/apps/web/lib/report.test.mjs b/apps/web/lib/report.test.mjs
+new file mode 100644
+index 0000000..6e0ba19
+--- /dev/null
++++ b/apps/web/lib/report.test.mjs
+@@ -0,0 +1,13 @@
++import assert from "node:assert/strict";
++import test from "node:test";
++import { reportUrl } from "./report.ts";
++
++test("report links go through the API proxy with the chosen format", () => {
++  assert.equal(reportUrl("general-motors"), "/api/companies/general-motors/report?format=html");
++  assert.equal(reportUrl("general-motors", "markdown"), "/api/companies/general-motors/report?format=markdown");
++});
++
++test("company ids are encoded and required", () => {
++  assert.equal(reportUrl("a/b c"), "/api/companies/a%2Fb%20c/report?format=html");
++  assert.throws(() => reportUrl(" "));
++});
+diff --git a/apps/web/lib/report.ts b/apps/web/lib/report.ts
+new file mode 100644
+index 0000000..9549805
+--- /dev/null
++++ b/apps/web/lib/report.ts
+@@ -0,0 +1,7 @@
++export type ReportFormat = "html" | "markdown" | "json";
++
++// Reports are built by the API (packages/reporting) and reached through the /api proxy.
++export function reportUrl(companyId: string, format: ReportFormat = "html"): string {
++  if (!companyId.trim()) throw new Error("A company is required for a report");
++  return `/api/companies/${encodeURIComponent(companyId)}/report?format=${format}`;
++}
+diff --git a/packages/reporting/README.md b/packages/reporting/README.md
+index 8b5ca63..9ad359e 100644
+--- a/packages/reporting/README.md
++++ b/packages/reporting/README.md
+@@ -1,5 +1,18 @@
+ # reporting - slice 6 (Phoenix)
+ 
+-This package turns checked evidence into a short report with source links and a disclaimer. Any optional report-writing service must sit behind an interface so tests do not call it.
++Turns an investigation into a `CompanyTimeline` report (see `docs/contracts/interface-contracts.md`) with numbered citations to the original public records and a disclaimer on every report.
+ 
+-Input `ScoredSignal[]` → output `CompanyTimeline` (see `docs/contracts/`).
++```python
++from packages.reporting.reporting import build_report, to_html, to_markdown
++
++report = build_report(investigation)   # dict: narrative, citations, clusters, disclaimer, ...
++html = to_html(report)                 # self-contained page, print to PDF from the browser
++markdown = to_markdown(report)
++```
++
++- `RuleNarrativeWriter` (default) writes the narrative from observed claims and the rule-based explanation. No network.
++- `LlmNarrativeWriter(complete)` wraps any `prompt -> text` function. Every paragraph must cite known records as `[1]`, `[2]`; anything else (no citations, unknown numbers, an exception) falls back to the rule writer. Tests pass a stub, so CI never calls a model.
++- The API serves it at `GET /companies/{id}/report?format=json|markdown|html`; pass `narrative_writer=` to `create_app` to use a model.
++- The investigation page links to the HTML report and the Markdown download.
++
++Tests: `python -m pytest packages/reporting apps/api/tests/test_report_api.py` and `npm --workspace apps/web test`.
+diff --git a/packages/reporting/__init__.py b/packages/reporting/__init__.py
+new file mode 100644
+index 0000000..e69de29
+diff --git a/packages/reporting/conftest.py b/packages/reporting/conftest.py
+new file mode 100644
+index 0000000..c4516b2
+--- /dev/null
++++ b/packages/reporting/conftest.py
+@@ -0,0 +1,5 @@
++import os
++import sys
++
++# Make the `reporting` package importable without an install step.
++sys.path.insert(0, os.path.dirname(__file__))
+diff --git a/packages/reporting/reporting/__init__.py b/packages/reporting/reporting/__init__.py
+new file mode 100644
+index 0000000..ef6e2c0
+--- /dev/null
++++ b/packages/reporting/reporting/__init__.py
+@@ -0,0 +1,18 @@
++from .export import to_html, to_markdown
++from .narrative import (
++    LlmNarrativeWriter,
++    NarrativeWriter,
++    RuleNarrativeWriter,
++)
++from .report import DISCLAIMER, REPORT_VERSION, build_report
++
++__all__ = [
++    "DISCLAIMER",
++    "REPORT_VERSION",
++    "LlmNarrativeWriter",
++    "NarrativeWriter",
++    "RuleNarrativeWriter",
++    "build_report",
++    "to_html",
++    "to_markdown",
++]
+diff --git a/packages/reporting/reporting/export.py b/packages/reporting/reporting/export.py
+new file mode 100644
+index 0000000..ebd4e44
+--- /dev/null
++++ b/packages/reporting/reporting/export.py
+@@ -0,0 +1,179 @@
++"""Export an outlook report as Markdown or a self-contained HTML page."""
++
++from __future__ import annotations
++
++from collections.abc import Mapping
++from html import escape
++from typing import Any
++
++from .narrative import CITATION_MARK
++
++
++def _score(value: Any) -> str:
++    return "—" if value is None else f"{value}/100"
++
++
++def _date(value: str) -> str:
++    return value[:16].replace("T", " ") + " UTC" if value else "—"
++
++
++def to_markdown(report: Mapping[str, Any]) -> str:
++    outlook, scoring = report["outlook"], report["scoring"]
++    trend = outlook["trend"]
++    lines = [
++        f"# SignalMap outlook: {report['companyName']}",
++        "",
++        f"> {report['disclaimer']}",
++        "",
++        f"Generated {report['generatedAt']} · records published {report['windowStart'][:10]} to {report['windowEnd'][:10]} · {report.get('datasetLabel') or 'public records'}",
++        "",
++        "## Outlook",
++        "",
++        f"- **Possible upcoming project:** {outlook['possibleProject']}",
++        f"- **Estimated likelihood:** {outlook['likelihood']['meaning']}",
++        f"- **Activity trend:** {trend['direction']}. {trend['summary']}",
++        f"- **Stage:** {outlook['stage']['summary']}",
++        "",
++        f"_{outlook['caveat']}_",
++        "",
++        "**What to watch for next**",
++        "",
++        *[f"- {item}" for item in outlook["watchFor"]],
++        "",
++        "## Summary",
++        "",
++    ]
++    for paragraph in report["narrativeParagraphs"]:
++        lines += [paragraph, ""]
++
++    lines += ["## Scoring", "", f"Overall signal strength: **{_score(scoring['overall'])}** ({scoring['label']})", ""]
++    if scoring["dimensions"]:
++        lines += ["| What is scored | Score | Why |", "|---|---|---|"]
++        lines += [f"| {d['label']} | {_score(d['score'])} | {d['detail']} |" for d in scoring["dimensions"]]
++        lines.append("")
++    lines += [
++        f"- Usual activity: {scoring['usualActivity'] or '—'}; now: {scoring['currentActivity'] or '—'}",
++        f"- Records checked: {scoring['recordsChecked']}, set aside: {scoring['recordsSetAside']}, key records: {scoring['keyRecords']}",
++        *[f"  - {bucket['reason']}: {bucket['count']}" for bucket in scoring["setAsideReasons"]],
++        "",
++    ]
++    if trend.get("history"):
++        lines += ["## Activity over time", "", "| Period | Public changes |", "|---|---|"]
++        lines += [f"| {point['period']} | {point['count']} |" for point in trend["history"]]
++        lines.append("")
++
++    lines += [
++        "## All evidence",
++        "",
++        "| # | Published | First seen by SignalMap | Source | What it is about | Status |",
++        "|---|---|---|---|---|---|",
++    ]
++    for item in report["evidence"]:
++        about = item["about"].replace("|", "\\|")
++        lines.append(
++            f"| {item['number']} | {_date(item['publishedAt'])} | {_date(item['firstSeenAt'])} | {item['sourceLabel']} | {about} | {item['status']} |"
++        )
++    lines += ["", "**Links to the original records**", ""]
++    lines += [f"{item['number']}. <{item['sourceUrl']}>" for item in report["evidence"]]
++    lines.append("")
++
++    for cluster in report["clusters"]:
++        lines += ["## Why the key records were grouped", "", f"Records {', '.join(str(n) for n in cluster['citationNumbers'])}, {cluster['dateRange']}.", ""]
++        lines += [f"- {reason}" for reason in cluster["reasons"]]
++        lines.append("")
++    if outlook["notClaimed"]:
++        lines += ["## What the evidence does not establish", ""]
++        lines += [f"- {item}" for item in outlook["notClaimed"]]
++        lines.append("")
++    lines += ["---", "", f"_{report['disclaimer']}_", ""]
++    return "\n".join(lines)
++
++
++def to_html(report: Mapping[str, Any]) -> str:
++    outlook, scoring = report["outlook"], report["scoring"]
++    trend = outlook["trend"]
++    title = f"SignalMap outlook: {report['companyName']}"
++    paragraphs = "".join(f"<p>{_linked(paragraph)}</p>" for paragraph in report["narrativeParagraphs"])
++    watch = "".join(f"<li>{escape(item)}</li>" for item in outlook["watchFor"])
++
++    dimensions = "".join(
++        f"<tr><td>{escape(d['label'])}</td><td class=num>{_score(d['score'])}</td>"
++        f'<td><span class=bar><i style="width:{d["score"] or 0}%"></i></span></td><td>{escape(d["detail"])}</td></tr>'
++        for d in scoring["dimensions"]
++    )
++    dimension_table = f"<table><thead><tr><th>What is scored</th><th>Score</th><th></th><th>Why</th></tr></thead><tbody>{dimensions}</tbody></table>" if dimensions else ""
++    buckets = "".join(f"<li>{escape(b['reason'])}: {b['count']}</li>" for b in scoring["setAsideReasons"])
++
++    peak = max([point["count"] for point in trend.get("history") or []] + [1])
++    history = "".join(
++        f'<div class=col><span class=v>{point["count"]}</span><span class=b style="height:{point["count"] / peak * 100:.0f}%"></span><span class=p>{escape(point["period"])}</span></div>'
++        for point in trend.get("history") or []
++    )
++    history_block = f"<h2>Activity over time</h2><div class=chart role=img aria-label=\"{escape(trend['summary'], quote=True)}\">{history}</div>" if history else ""
++
++    rows = "".join(
++        f'<tr id="source-{item["number"]}"{" class=key" if item["keyRecord"] else ""}><td class=num>{item["number"]}</td>'
++        f'<td>{escape(_date(item["publishedAt"]))}</td><td>{escape(_date(item["firstSeenAt"]))}</td>'
++        f'<td>{escape(item["sourceLabel"])}<div class=meta>{escape(item["technicalLabel"])}</div></td>'
++        f'<td>{escape(item["about"])}<div class=meta>{escape(", ".join(item["topics"]))}{" · " + escape(item["timing"]) if item["timing"] else ""}</div></td>'
++        f'<td>{escape(item["status"])}</td>'
++        f'<td><a href="{escape(item["sourceUrl"], quote=True)}" rel="noreferrer">Original</a><div class=meta>{escape(item["sourceRecordId"])}</div></td></tr>'
++        for item in report["evidence"]
++    )
++    clusters = "".join(
++        f"<h2>Why the key records were grouped</h2><p>Records {' '.join(f'<a href=#source-{n}>[{n}]</a>' for n in c['citationNumbers'])} · {escape(c['dateRange'])}</p>"
++        f"<ul>{''.join(f'<li>{escape(r)}</li>' for r in c['reasons'])}</ul>"
++        for c in report["clusters"]
++    )
++    not_claimed = ""
++    if outlook["notClaimed"]:
++        not_claimed = "<h2>What the evidence does not establish</h2><ul>" + "".join(f"<li>{escape(i)}</li>" for i in outlook["notClaimed"]) + "</ul>"
++    disclaimer = escape(report["disclaimer"])
++    return f"""<!doctype html>
++<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
++<title>{escape(title)}</title>
++<style>
++body{{font:15px/1.55 system-ui,sans-serif;max-width:60rem;margin:2rem auto;padding:0 1rem;color:#1d232b;background:#fff}}
++h1{{font-size:1.6rem;margin-bottom:.25rem}} h2{{font-size:1.1rem;margin-top:2.2rem}}
++.meta{{color:#5b6573;font-size:.8rem}} .disclaimer{{border-left:4px solid #b26b00;background:#fff7e8;padding:.75rem 1rem}}
++.outlook{{border:1px solid #d5d9df;border-radius:8px;padding:1rem 1.25rem;background:#f6f8fb}} .outlook dt{{font-weight:700;margin-top:.5rem}} .outlook dd{{margin:0}}
++.band{{display:inline-block;padding:.1rem .5rem;border-radius:99px;background:#1d4ed8;color:#fff;font-size:.8rem;font-weight:700}}
++table{{border-collapse:collapse;width:100%;font-size:.88rem}} th,td{{border-bottom:1px solid #e3e6ea;padding:.45rem .4rem;text-align:left;vertical-align:top}}
++th{{background:#f1f3f6}} td.num{{white-space:nowrap}} tr.key td:first-child{{border-left:3px solid #1d4ed8}}
++.bar{{display:inline-block;width:7rem;height:.5rem;background:#e3e6ea;border-radius:4px;overflow:hidden}} .bar i{{display:block;height:100%;background:#1d4ed8}}
++.chart{{display:flex;align-items:flex-end;gap:.5rem;height:8rem;border-bottom:1px solid #c9ced6;padding-top:1.2rem}}
++.col{{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;height:100%;position:relative}}
++.col .b{{width:70%;background:#94a3b8;min-height:2px}} .col:last-child .b{{background:#1d4ed8}} .col .v{{font-size:.75rem}} .col .p{{position:absolute;bottom:-1.4rem;font-size:.75rem;color:#5b6573}}
++sup a{{text-decoration:none}} td{{word-break:break-word}}
++@media print{{a{{color:inherit}} .no-print{{display:none}}}}
++</style></head><body>
++<h1>{escape(title)}</h1>
++<p class="meta">Generated {escape(report["generatedAt"])} · records published {escape(report["windowStart"][:10])} to {escape(report["windowEnd"][:10])} · {escape(report.get("datasetLabel") or "public records")}</p>
++<p class="disclaimer"><strong>Estimate, not advice.</strong> {disclaimer}</p>
++<section class="outlook"><dl>
++<dt>Possible upcoming project</dt><dd>{escape(outlook["possibleProject"])}</dd>
++<dt>Estimated likelihood</dt><dd><span class="band">{escape(outlook["likelihood"]["band"])}</span> {escape(outlook["likelihood"]["meaning"])}</dd>
++<dt>Activity trend</dt><dd><strong>{escape(trend["direction"])}.</strong> {escape(trend["summary"])}</dd>
++<dt>Stage</dt><dd>{escape(outlook["stage"]["summary"])}</dd>
++<dt>What to watch for next</dt><dd><ul>{watch}</ul></dd>
++</dl><p class="meta">{escape(outlook["caveat"])}</p></section>
++<h2>Summary</h2>{paragraphs}
++<h2>Scoring</h2><p>Overall signal strength <strong>{_score(scoring["overall"])}</strong> ({escape(scoring["label"])})</p>
++{dimension_table}
++<p class="meta">Usual activity: {escape(scoring["usualActivity"] or "—")} · now: {escape(scoring["currentActivity"] or "—")} · {scoring["recordsChecked"]} records checked, {scoring["recordsSetAside"]} set aside, {scoring["keyRecords"]} key records</p>
++<ul class="meta">{buckets}</ul>
++{history_block}
++<h2>All evidence ({len(report["evidence"])} records)</h2>
++<table><thead><tr><th>#</th><th>Published</th><th>First seen</th><th>Source</th><th>What it is about</th><th>Status</th><th>Record</th></tr></thead><tbody>{rows}</tbody></table>
++{clusters}{not_claimed}
++<p class="disclaimer">{disclaimer}</p>
++<p class="meta no-print">Use your browser's Print command to save this report as a PDF.</p>
++</body></html>
++"""
++
++
++def _linked(paragraph: str) -> str:
++    return CITATION_MARK.sub(
++        lambda match: f'<sup><a href="#source-{match.group(1)}">[{match.group(1)}]</a></sup>',
++        escape(paragraph),
++    )
+diff --git a/packages/reporting/reporting/narrative.py b/packages/reporting/reporting/narrative.py
+new file mode 100644
+index 0000000..7c56e91
+--- /dev/null
++++ b/packages/reporting/reporting/narrative.py
+@@ -0,0 +1,185 @@
++"""Narrative writers for SignalMap outlook reports.
++
++A writer turns the investigation, its key records and the outlook into a
++short narrative. Each paragraph must cite records inline as [1], [2] and so
++on. The rule writer needs no network. The LLM writer wraps any
++text-completion function, so tests can pass a stub and no provider SDK is
++required here.
++"""
++
++from __future__ import annotations
++
++import re
++from collections.abc import Callable, Mapping, Sequence
++from typing import Any, Protocol
++
++CITATION_MARK = re.compile(r"\[(\d+)\]")
++
++
++class NarrativeWriter(Protocol):
++    mode: str
++
++    def write(
++        self,
++        investigation: Mapping[str, Any],
++        key_records: Sequence[Mapping[str, Any]],
++        outlook: Mapping[str, Any],
++    ) -> str: ...
++
++
++def check_narrative(narrative: str, evidence: Sequence[Mapping[str, Any]]) -> None:
++    """Raise ValueError unless every paragraph cites only known records."""
++    valid = {int(item["number"]) for item in evidence}
++    paragraphs = paragraphs_of(narrative)
++    if not paragraphs:
++        raise ValueError("narrative is empty")
++    for paragraph in paragraphs:
++        cited = {int(number) for number in CITATION_MARK.findall(paragraph)}
++        if not cited:
++            raise ValueError("every narrative paragraph must cite at least one record")
++        if not cited <= valid:
++            raise ValueError(f"narrative cites unknown records: {sorted(cited - valid)}")
++
++
++def paragraphs_of(narrative: str) -> list[str]:
++    return [part.strip() for part in narrative.split("\n\n") if part.strip()]
++
++
++class RuleNarrativeWriter:
++    """Fixed-rule narrative built only from observed claims, scores and the rule explanation."""
++
++    mode = "rules"
++
++    def write(
++        self,
++        investigation: Mapping[str, Any],
++        key_records: Sequence[Mapping[str, Any]],
++        outlook: Mapping[str, Any],
++    ) -> str:
++        company = str(investigation["company"]["name"])
++        marks = "".join(f"[{record['number']}]" for record in key_records)
++
++        project = _lower_first(str(outlook.get("possibleProject") or "an unannounced project").rstrip("."))
++        project = re.sub(r"^possible\s+", "", project)
++        likelihood = outlook.get("likelihood") or {}
++        band = str(likelihood.get("band") or "Not scored")
++        if likelihood.get("score") is None:
++            estimate = f"These records may point to {company} preparing {project}, but there is not enough scoring to estimate how likely that is"
++        else:
++            estimate = f"SignalMap estimates a {band.lower()} chance ({likelihood['score']}/100) that {company} is preparing {project}"
++        trend = outlook.get("trend") or {}
++        stage = outlook.get("stage") or {}
++        outlook_paragraph = " ".join(
++            part for part in (
++                _cited(estimate, marks),
++                _sentence(f"Activity is {str(trend['direction']).lower()}: {trend['summary']}") if trend.get("currentCount") is not None else "",
++                stage.get("summary", ""),
++            ) if part
++        )
++
++        sources = sorted({str(record["sourceLabel"]) for record in key_records})
++        first, last = key_records[0]["publishedAt"][:10], key_records[-1]["publishedAt"][:10]
++        span = f"on {first}" if first == last else f"between {first} and {last}"
++        record_word = "record" if len(key_records) == 1 else "records"
++        source_word = "source" if len(sources) == 1 else "different public sources"
++        observed = " ".join(_cited(record["about"], f"[{record['number']}]") for record in key_records)
++        evidence_paragraph = (
++            f"The estimate rests on {len(key_records)} key {record_word} from {len(sources)} "
++            f"{source_word}, published {span}. {observed}"
++        )
++
++        paragraphs = [outlook_paragraph, evidence_paragraph]
++        interpretation = investigation.get("interpretation") or {}
++        explanation = _text(interpretation.get("summary"))
++        alternatives = [str(item).rstrip(".") for item in outlook.get("alternatives") or []]
++        if explanation or alternatives:
++            reading = _cited(explanation, marks) if explanation else ""
++            other = _cited("Other explanations SignalMap cannot rule out: " + "; ".join(_lower_first(item) for item in alternatives), marks) if alternatives else ""
++            paragraphs.append(" ".join(part for part in (reading, other) if part))
++        return "\n\n".join(paragraphs)
++
++
++class LlmNarrativeWriter:
++    """Ask a language model for the narrative, falling back to rules if it misbehaves.
++
++    ``complete`` takes a prompt and returns the model's text. Wire a real
++    client in the API layer; pass a stub in tests.
++    """
++
++    def __init__(
++        self,
++        complete: Callable[[str], str],
++        *,
++        fallback: NarrativeWriter | None = None,
++    ) -> None:
++        self._complete = complete
++        self._fallback = fallback or RuleNarrativeWriter()
++        self.mode = "llm"
++
++    def write(
++        self,
++        investigation: Mapping[str, Any],
++        key_records: Sequence[Mapping[str, Any]],
++        outlook: Mapping[str, Any],
++    ) -> str:
++        try:
++            narrative = self._complete(build_prompt(investigation, key_records, outlook)).strip()
++            check_narrative(narrative, key_records)
++        except Exception:  # noqa: BLE001 - any model failure falls back to rules
++            self.mode = f"{self._fallback.mode} (language model fallback)"
++            return self._fallback.write(investigation, key_records, outlook)
++        self.mode = "llm"
++        return narrative
++
++
++def build_prompt(
++    investigation: Mapping[str, Any],
++    key_records: Sequence[Mapping[str, Any]],
++    outlook: Mapping[str, Any],
++) -> str:
++    company = str(investigation["company"]["name"])
++    interpretation = investigation.get("interpretation") or {}
++    records = "\n".join(
++        f"[{record['number']}] {record['sourceLabel']}, published {record['publishedAt'][:10]}: {record['about']}"
++        for record in key_records
++    )
++    likelihood = outlook.get("likelihood") or {}
++    not_claimed = "; ".join(str(item) for item in outlook.get("notClaimed") or [])
++    alternatives = "; ".join(str(item) for item in outlook.get("alternatives") or [])
++    return (
++        f"Write a short, neutral outlook (three paragraphs, under 200 words) estimating what upcoming "
++        f"project {company} may be preparing, based only on these public records.\n\n"
++        f"Records:\n{records}\n\n"
++        f"Possible project: {outlook.get('possibleProject')}\n"
++        f"Estimated likelihood: {likelihood.get('meaning')}\n"
++        f"Activity trend: {(outlook.get('trend') or {}).get('direction')}, {(outlook.get('trend') or {}).get('summary')}\n"
++        f"Stage: {(outlook.get('stage') or {}).get('summary')}\n"
++        f"Rule-based explanation: {_text(interpretation.get('summary'))}\n"
++        f"Other explanations: {alternatives}\n"
++        f"Do not claim: {not_claimed}\n\n"
++        "Rules: use only the facts above. Cite every sentence with the record numbers it relies "
++        "on, like [1] or [2][3]. Separate paragraphs with a blank line. Call the project an "
++        "estimate, never a confirmed plan. Give no investment, legal or financial advice. Do not "
++        "mention people by name."
++    )
++
++
++def _text(value: Any) -> str:
++    """Join a string or list of strings (some investigations send a list)."""
++    if isinstance(value, (list, tuple)):
++        return " ".join(str(item).strip() for item in value if str(item).strip())
++    return str(value or "").strip()
++
++
++def _lower_first(text: str) -> str:
++    return text[:1].lower() + text[1:] if text[1:2].islower() else text
++
++
++def _cited(text: str, marks: str) -> str:
++    """Place citation marks before the sentence's final full stop."""
++    return f"{text.strip().rstrip('.')} {marks}."
++
++
++def _sentence(text: str) -> str:
++    text = text.strip()
++    return text if text.endswith((".", "!", "?")) else f"{text}."
+diff --git a/packages/reporting/reporting/outlook.py b/packages/reporting/reporting/outlook.py
+new file mode 100644
+index 0000000..d4e9bce
+--- /dev/null
++++ b/packages/reporting/reporting/outlook.py
+@@ -0,0 +1,113 @@
++"""Estimate the activity trend and the possible upcoming project behind a set of records.
++
++These are estimates from public records, not predictions or announcements.
++Every number here comes from the investigation's own scoring and history.
++"""
++
++from __future__ import annotations
++
++from collections.abc import Mapping, Sequence
++from typing import Any
++
++# What a later public record would look like if the possible project goes ahead.
++WATCH_FOR = {
++    "us_fcc_experimental": "An FCC equipment authorisation (FCC ID) or a renewed experimental licence for the same technology",
++    "us_nhtsa_vpic": "More NHTSA model, recall or manufacturer records for the same model or model year",
++    "global_certificate_transparency": "More certificates on the same domains, or the new hostnames going live",
++    "global_domain_rdap": "Changes to the registration or name servers of the same domains",
++    "us_federal_register": "A follow-up agency notice, comment period or decision on the same matter",
++    "us_sec_proxy": "A later SEC filing that names the same programme",
++    "us_sec_registration": "An amended or effective registration statement",
++    "sector_clinical_trials": "A status change, new site or results posting on the same study",
++}
++
++TIME_CLASS_LABELS = {
++    "precondition": "usually comes before a launch",
++    "announcement": "is itself a public announcement",
++    "outcome": "records something that has already happened",
++}
++
++
++def build_outlook(
++    investigation: Mapping[str, Any],
++    key_records: Sequence[Mapping[str, Any]],
++    strength: Mapping[str, Any] | None,
++) -> dict[str, Any]:
++    interpretation = investigation.get("interpretation") or {}
++    company = str(investigation["company"]["name"])
++    return {
++        "possibleProject": str(interpretation.get("title") or investigation.get("headline") or ""),
++        "likelihood": _likelihood(strength),
++        "trend": _trend(investigation.get("baseline") or {}),
++        "stage": _stage(key_records),
++        "watchFor": _watch_for(key_records),
++        "alternatives": list(interpretation.get("alternatives") or []),
++        "notClaimed": list(interpretation.get("notClaimed") or []),
++        "caveat": (
++            f"This is SignalMap's estimate from public records. {company} has not announced it, "
++            "and it is not a prediction that the project exists or will launch."
++        ),
++    }
++
++
++def _likelihood(strength: Mapping[str, Any] | None) -> dict[str, Any]:
++    score = (strength or {}).get("overall")
++    if not isinstance(score, (int, float)):
++        return {"band": "Not scored", "score": None, "meaning": "There is not enough scoring to estimate how likely these records are to share one project."}
++    band = "Low" if score < 45 else "Moderate" if score < 70 else "High"
++    return {
++        "band": band,
++        "score": score,
++        "meaning": f"{band} chance that these records point to the same upcoming project ({score}/100 signal strength).",
++    }
++
++
++def _trend(baseline: Mapping[str, Any]) -> dict[str, Any]:
++    history = list(baseline.get("history") or [])
++    current = next((point for point in reversed(history) if point.get("current")), history[-1] if history else None)
++    if current is None:
++        return {"direction": "Unknown", "summary": "No activity history has been saved yet.", "history": []}
++    past = [point["count"] for point in history if point is not current]
++    average = baseline.get("historicalAverage")
++    if not isinstance(average, (int, float)):
++        average = sum(past) / len(past) if past else 0.0
++    count = int(current["count"])
++    if count > max(1.0, average * 1.5):
++        direction = "Rising"
++    elif count < average * 0.5:
++        direction = "Falling"
++    else:
++        direction = "Steady"
++    return {
++        "direction": direction,
++        "currentCount": count,
++        "currentPeriod": str(current["period"]),
++        "historicalAverage": round(float(average), 2),
++        "summary": f"{count} public changes in the latest period ({current['period']}), against a usual {average:.1f} a month.",
++        "history": [{"period": str(point["period"]), "count": int(point["count"])} for point in history],
++    }
++
++
++def _stage(key_records: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
++    classes = [str(record.get("timeClass") or "") for record in key_records]
++    preconditions = classes.count("precondition")
++    if key_records and preconditions == len(key_records):
++        summary = "Early stage. Every key record is a kind that usually comes before a launch, such as a regulatory approval or technical setup."
++    elif preconditions:
++        summary = f"Mixed. {preconditions} of {len(key_records)} key records are a kind that usually comes before a launch."
++    else:
++        summary = "Unclear. The key records are not the kind that usually come before a launch."
++    return {"preconditionRecords": preconditions, "keyRecords": len(key_records), "summary": summary}
++
++
++def _watch_for(key_records: Sequence[Mapping[str, Any]]) -> list[str]:
++    seen: list[str] = []
++    for record in key_records:
++        hint = WATCH_FOR.get(str(record["sourceId"]))
++        if hint and hint not in seen:
++            seen.append(hint)
++    return seen or ["Further public records from the same sources about the same subject"]
++
++
++def time_class_label(time_class: str) -> str:
++    return TIME_CLASS_LABELS.get(time_class, "")
+diff --git a/packages/reporting/reporting/report.py b/packages/reporting/reporting/report.py
+new file mode 100644
+index 0000000..b65f9f1
+--- /dev/null
++++ b/packages/reporting/reporting/report.py
+@@ -0,0 +1,184 @@
++"""Turn an investigation into a CompanyTimeline outlook report (slice 6).
++
++The report follows the CompanyTimeline contract in
++docs/contracts/interface-contracts.md and adds the evidence list, the scoring
++and an outlook: the activity trend and the possible upcoming project. Every
++narrative paragraph cites numbered records, every record links to the
++original public source, and every report carries the disclaimer.
++"""
++
++from __future__ import annotations
++
++from collections.abc import Mapping, Sequence
++from datetime import datetime, timezone
++from typing import Any
++
++from .narrative import (
++    NarrativeWriter,
++    RuleNarrativeWriter,
++    check_narrative,
++    paragraphs_of,
++)
++from .outlook import build_outlook, time_class_label
++
++REPORT_VERSION = "company-outlook-2.0.0"
++
++DISCLAIMER = (
++    "SignalMap estimates possible company activity from public records. It is not "
++    "financial, legal or investment advice, and nothing here is a confirmed company "
++    "announcement. Records that appear together may be unrelated, and the absence of a "
++    "record proves nothing. Check each cited record before relying on it."
++)
++
++
++def build_report(
++    investigation: Mapping[str, Any],
++    *,
++    writer: NarrativeWriter | None = None,
++    signal_strength: Mapping[str, Any] | None = None,
++    topic: str = "",
++    generated_at: datetime | None = None,
++) -> dict[str, Any]:
++    """Build the report from an investigation response.
++
++    ``signal_strength`` fills in scoring when the investigation has none
++    (the cached snapshot keeps its score in the discovery ranking).
++    """
++    key_records = _sorted(investigation.get("events") or [])
++    if not key_records:
++        raise ValueError("investigation has no public records to report on")
++    all_records = _sorted(investigation.get("allEvents") or key_records)
++    key_ids = {str(record["eventId"]) for record in key_records}
++    listed = {str(record["eventId"]) for record in all_records}
++    missing = [record for record in key_records if str(record["eventId"]) not in listed]
++    if missing:
++        all_records = _sorted([*all_records, *missing])
++
++    evidence = [_evidence(number, record, key_ids) for number, record in enumerate(all_records, start=1)]
++    numbers = {item["obsId"]: item["number"] for item in evidence}
++    key_evidence = [item for item in evidence if item["keyRecord"]]
++    strength = investigation.get("signalStrength") or signal_strength
++    company = investigation["company"]
++    outlook = build_outlook(investigation, key_records, strength)
++
++    writer = writer or RuleNarrativeWriter()
++    narrative = writer.write(investigation, key_evidence, outlook)
++    check_narrative(narrative, evidence)
++
++    dates = [item["publishedAt"] for item in evidence]
++    return {
++        "profileId": str(company["id"]),
++        "companyName": str(company["name"]),
++        "topic": topic or outlook["possibleProject"],
++        "generatedAt": _iso(generated_at or datetime.now(timezone.utc)),
++        "windowStart": min(dates),
++        "windowEnd": max(dates),
++        "outlook": outlook,
++        "narrative": narrative,
++        "narrativeParagraphs": paragraphs_of(narrative),
++        "narrativeMode": writer.mode,
++        "scoring": _scoring(investigation, strength),
++        "clusters": [_cluster(investigation, key_records, numbers, strength)],
++        "evidence": evidence,
++        "citations": [
++            {"number": item["number"], "obsId": item["obsId"], "sourceUrl": item["sourceUrl"], "observedAt": item["publishedAt"]}
++            for item in evidence
++        ],
++        "disclaimer": _disclaimer(investigation),
++        "datasetLabel": str(investigation.get("datasetLabel") or ""),
++        "reportVersion": REPORT_VERSION,
++    }
++
++
++def _sorted(records: Sequence[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
++    return sorted(records, key=lambda record: (str(record["officialPublishedAt"]), str(record["eventId"])))
++
++
++def _evidence(number: int, record: Mapping[str, Any], key_ids: set[str]) -> dict[str, Any]:
++    analysis = record.get("analysis") or {}
++    subject = record.get("subject") or {}
++    noise = analysis.get("noiseFilter") or {}
++    excluded = noise.get("kept") is False
++    time_class = str(record.get("timeClass") or "")
++    key = str(record["eventId"]) in key_ids
++    return {
++        "number": number,
++        "obsId": str(record["eventId"]),
++        "publishedAt": str(record["officialPublishedAt"]),
++        "firstSeenAt": str(record.get("sourceFirstSeenAt") or ""),
++        "sourceId": str(record["sourceId"]),
++        "sourceLabel": str(analysis.get("sourceLabel") or record["sourceId"]),
++        "technicalLabel": str(analysis.get("technicalLabel") or ""),
++        "title": str(subject.get("title") or ""),
++        "about": _first_claim(record),
++        "topics": [str(topic) for topic in subject.get("topics") or []],
++        "timeClass": time_class,
++        "timing": time_class_label(time_class),
++        "keyRecord": key,
++        "status": "Excluded as routine" if excluded else "Key record" if key else "Supporting record",
++        "statusReasons": [str(reason) for reason in analysis.get("retentionReasons") or []],
++        "sourceRecordId": str(record.get("sourceRecordId") or ""),
++        "sourceUrl": str(record["sourceRecordUrl"]),
++        "rawContentHash": str((record.get("evidence") or {}).get("rawContentHash") or ""),
++    }
++
++
++def _first_claim(record: Mapping[str, Any]) -> str:
++    claims = (record.get("evidence") or {}).get("observedClaims") or []
++    if claims:
++        return str(claims[0]["text"])
++    return str((record.get("subject") or {}).get("summary") or "")
++
++
++def _scoring(investigation: Mapping[str, Any], strength: Mapping[str, Any] | None) -> dict[str, Any]:
++    baseline = investigation.get("baseline") or {}
++    filtering = investigation.get("filtering") or {}
++    correlation = investigation.get("correlation") or {}
++    return {
++        "overall": (strength or {}).get("overall"),
++        "label": str((strength or {}).get("label") or "Not scored"),
++        "dimensions": [
++            {"label": str(d["label"]), "score": d.get("score"), "detail": str(d.get("detail") or "")}
++            for d in (strength or {}).get("dimensions") or []
++        ],
++        "groupingStrength": str(correlation.get("strength") or ""),
++        "groupingExplanation": str(correlation.get("explanation") or ""),
++        "usualActivity": str(baseline.get("typicalLabel") or ""),
++        "currentActivity": str(baseline.get("currentLabel") or ""),
++        "recordsChecked": filtering.get("checked"),
++        "recordsSetAside": filtering.get("filtered"),
++        "keyRecords": filtering.get("retained"),
++        "setAsideReasons": [
++            {"reason": str(bucket["reason"]), "count": bucket["count"]}
++            for bucket in filtering.get("buckets") or []
++        ],
++    }
++
++
++def _cluster(
++    investigation: Mapping[str, Any],
++    key_records: Sequence[Mapping[str, Any]],
++    numbers: Mapping[str, int],
++    strength: Mapping[str, Any] | None,
++) -> dict[str, Any]:
++    correlation = investigation.get("correlation") or {}
++    interpretation = investigation.get("interpretation") or {}
++    dates = [str(record["officialPublishedAt"]) for record in key_records]
++    overall = (strength or {}).get("overall")
++    return {
++        "theme": str(interpretation.get("title") or investigation.get("headline") or ""),
++        "signals": [str(record["eventId"]) for record in key_records],
++        "citationNumbers": [numbers[str(record["eventId"])] for record in key_records],
++        "strength": round(float(overall) / 100, 2) if isinstance(overall, (int, float)) else None,
++        "dateRange": f"{dates[0][:10]} to {dates[-1][:10]}",
++        "reasons": [str(reason) for reason in correlation.get("reasons") or []],
++    }
++
++
++def _disclaimer(investigation: Mapping[str, Any]) -> str:
++    extra = str(investigation.get("disclaimer") or "").strip()
++    return f"{DISCLAIMER} {extra}".strip() if extra else DISCLAIMER
++
++
++def _iso(value: datetime) -> str:
++    return value.astimezone(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+diff --git a/packages/reporting/tests/test_report.py b/packages/reporting/tests/test_report.py
+new file mode 100644
+index 0000000..29cd5af
+--- /dev/null
++++ b/packages/reporting/tests/test_report.py
+@@ -0,0 +1,282 @@
++from __future__ import annotations
++
++from datetime import datetime, timezone
++
++import pytest
++from reporting import (
++    DISCLAIMER,
++    LlmNarrativeWriter,
++    build_report,
++    to_html,
++    to_markdown,
++)
++
++GENERATED = datetime(2026, 10, 1, 9, 0, tzinfo=timezone.utc)
++
++
++def event(event_id: str, source: str, date: str, claim: str, *, kept: bool = True) -> dict:
++    return {
++        "eventId": event_id,
++        "sourceId": source,
++        "sourceRecordId": f"rec-{event_id}",
++        "sourceRecordUrl": f"https://example.gov/{event_id}",
++        "sourceFirstSeenAt": "2026-08-30T01:00:00Z",
++        "officialPublishedAt": date,
++        "timeClass": "precondition",
++        "subject": {"title": f"Title {event_id}", "summary": "summary", "topics": ["vehicle technology"]},
++        "evidence": {
++            "rawContentHash": f"sha256:{event_id}",
++            "observedClaims": [{"text": claim, "source_fields": []}],
++        },
++        "analysis": {
++            "sourceLabel": f"Label {source}",
++            "technicalLabel": f"Tech {source}",
++            "retentionReasons": ["Matched by domain"],
++            "noiseFilter": {"kept": kept, "filterReasons": [], "filterVersion": "v"},
++        },
++    }
++
++
++KEY = [
++    event("e2", "us_nhtsa_vpic", "2026-08-10T00:00:00Z", "NHTSA lists a new model"),
++    event("e1", "us_fcc_experimental", "2026-07-27T00:00:00Z", "The FCC lists a wireless test <grant>"),
++]
++ALL = [
++    *KEY,
++    event("e0", "global_certificate_transparency", "2026-05-01T00:00:00Z", "A routine certificate renewal", kept=False),
++    event("e3", "us_nhtsa_vpic", "2026-08-12T00:00:00Z", "NHTSA lists a second trim"),
++]
++STRENGTH = {
++    "overall": 62,
++    "label": "Medium",
++    "dimensions": [
++        {"id": "timing", "label": "How close together", "score": 80, "detail": "14 days apart"},
++        {"id": "history", "label": "Compared with past activity", "score": None, "detail": "Not enough history"},
++    ],
++}
++
++
++def investigation(**overrides) -> dict:
++    data = {
++        "datasetLabel": "Current public records",
++        "company": {"id": "acme", "name": "Acme Motors"},
++        "headline": "Acme Motors records worth checking",
++        "events": KEY,
++        "allEvents": ALL,
++        "signalStrength": STRENGTH,
++        "baseline": {
++            "history": [{"period": "Jun", "count": 0}, {"period": "Jul", "count": 1}, {"period": "30d", "count": 4, "current": True}],
++            "historicalAverage": 0.5,
++            "typicalLabel": "Usually 0-1 a month",
++            "currentLabel": "4 recent changes",
++        },
++        "filtering": {"checked": 40, "filtered": 36, "retained": 4, "buckets": [{"reason": "Routine certificates", "count": 36}]},
++        "correlation": {"strength": "medium", "reasons": ["Appeared within 30 days"]},
++        "interpretation": {
++            "title": "Possible connected-product testing",
++            "summary": "The records are consistent with testing.",
++            "notClaimed": ["A release date"],
++            "alternatives": ["Routine updates"],
++        },
++        "disclaimer": "The company has not confirmed these findings.",
++    }
++    data.update(overrides)
++    return data
++
++
++def report(**overrides) -> dict:
++    return build_report(investigation(**overrides), generated_at=GENERATED)
++
++
++def test_report_matches_company_timeline_contract() -> None:
++    result = report()
++
++    for field in ("profileId", "topic", "generatedAt", "windowStart", "windowEnd", "clusters", "narrative", "citations", "disclaimer"):
++        assert field in result
++    assert result["profileId"] == "acme"
++    assert result["generatedAt"] == "2026-10-01T09:00:00Z"
++    assert result["windowStart"] == "2026-05-01T00:00:00Z"
++    assert result["windowEnd"] == "2026-08-12T00:00:00Z"
++    assert result["topic"] == "Possible connected-product testing"
++    assert result["clusters"][0]["signals"] == ["e1", "e2"]
++    assert result["clusters"][0]["strength"] == 0.62
++
++
++def test_every_record_is_listed_in_date_order_with_timestamps_and_subject() -> None:
++    evidence = report()["evidence"]
++
++    assert [item["obsId"] for item in evidence] == ["e0", "e1", "e2", "e3"]
++    assert [item["number"] for item in evidence] == [1, 2, 3, 4]
++    first = evidence[0]
++    assert first["publishedAt"] == "2026-05-01T00:00:00Z"
++    assert first["firstSeenAt"] == "2026-08-30T01:00:00Z"
++    assert first["about"] == "A routine certificate renewal"
++    assert first["sourceUrl"] == "https://example.gov/e0"
++    assert [item["status"] for item in evidence] == ["Excluded as routine", "Key record", "Key record", "Supporting record"]
++    assert evidence[1]["timing"] == "usually comes before a launch"
++
++
++def test_key_records_are_listed_even_without_all_events() -> None:
++    evidence = report(allEvents=None)["evidence"]
++
++    assert [item["obsId"] for item in evidence] == ["e1", "e2"]
++
++
++def test_scoring_shows_overall_and_each_dimension() -> None:
++    scoring = report()["scoring"]
++
++    assert scoring["overall"] == 62
++    assert scoring["label"] == "Medium"
++    assert scoring["dimensions"][0] == {"label": "How close together", "score": 80, "detail": "14 days apart"}
++    assert scoring["dimensions"][1]["score"] is None
++    assert scoring["recordsChecked"] == 40
++    assert scoring["setAsideReasons"] == [{"reason": "Routine certificates", "count": 36}]
++
++
++def test_signal_strength_can_be_supplied_when_investigation_has_none() -> None:
++    data = investigation()
++    del data["signalStrength"]
++
++    assert build_report(data, generated_at=GENERATED)["outlook"]["likelihood"]["band"] == "Not scored"
++    supplied = build_report(data, signal_strength=STRENGTH, generated_at=GENERATED)
++    assert supplied["outlook"]["likelihood"]["band"] == "Moderate"
++
++
++def test_outlook_estimates_project_trend_and_stage() -> None:
++    outlook = report()["outlook"]
++
++    assert outlook["possibleProject"] == "Possible connected-product testing"
++    assert outlook["likelihood"] == {"band": "Moderate", "score": 62, "meaning": "Moderate chance that these records point to the same upcoming project (62/100 signal strength)."}
++    assert outlook["trend"]["direction"] == "Rising"
++    assert outlook["trend"]["currentCount"] == 4
++    assert outlook["stage"]["preconditionRecords"] == 2
++    assert outlook["stage"]["summary"].startswith("Early stage")
++    assert any("FCC equipment authorisation" in item for item in outlook["watchFor"])
++    assert any("NHTSA" in item for item in outlook["watchFor"])
++    assert "not a prediction" in outlook["caveat"]
++
++
++@pytest.mark.parametrize(
++    ("score", "band"), [(30, "Low"), (45, "Moderate"), (69, "Moderate"), (70, "High")]
++)
++def test_likelihood_bands(score: int, band: str) -> None:
++    result = report(signalStrength={**STRENGTH, "overall": score})
++
++    assert result["outlook"]["likelihood"]["band"] == band
++
++
++@pytest.mark.parametrize(
++    ("current", "direction"), [(4, "Rising"), (1, "Steady"), (0, "Falling")]
++)
++def test_trend_direction(current: int, direction: str) -> None:
++    baseline = {"history": [{"period": "Jul", "count": 2}, {"period": "30d", "count": current, "current": True}], "historicalAverage": 1.5}
++
++    assert report(baseline=baseline)["outlook"]["trend"]["direction"] == direction
++
++
++def test_narrative_leads_with_the_estimate_and_cites_key_records() -> None:
++    result = report()
++    first, second, third = result["narrativeParagraphs"]
++
++    assert result["narrativeMode"] == "rules"
++    assert first.startswith("SignalMap estimates a moderate chance (62/100) that Acme Motors is preparing connected-product testing [2][3].")
++    assert "Activity is rising" in first
++    assert "wireless test <grant> [2]." in second and "new model [3]." in second
++    assert "Routine updates" not in third and "routine updates [2][3]." in third
++
++
++def test_disclaimer_is_always_present() -> None:
++    assert report()["disclaimer"].startswith(DISCLAIMER)
++    assert "has not confirmed" in report()["disclaimer"]
++    assert report(disclaimer="")["disclaimer"] == DISCLAIMER
++    assert "not financial, legal or investment advice" in DISCLAIMER
++
++
++def test_rule_writer_accepts_a_list_summary() -> None:
++    data = investigation()
++    data["interpretation"] = {**data["interpretation"], "summary": ("The records are consistent with testing.",)}
++
++    assert "consistent with testing" in build_report(data, generated_at=GENERATED)["narrative"]
++
++
++def test_report_without_key_records_is_refused() -> None:
++    with pytest.raises(ValueError):
++        report(events=[])
++
++
++def test_llm_writer_uses_model_text_when_citations_are_valid() -> None:
++    prompts: list[str] = []
++
++    def model(prompt: str) -> str:
++        prompts.append(prompt)
++        return "Acme may be preparing a connected product [2][3].\n\nThe FCC listed a test [2]."
++
++    result = build_report(investigation(), writer=LlmNarrativeWriter(model), generated_at=GENERATED)
++
++    assert result["narrativeMode"] == "llm"
++    assert result["narrativeParagraphs"][1] == "The FCC listed a test [2]."
++    assert "[2] Label us_fcc_experimental, published 2026-07-27" in prompts[0]
++    assert "Estimated likelihood: Moderate" in prompts[0]
++    assert "no investment" in prompts[0]
++
++
++@pytest.mark.parametrize(
++    "reply",
++    [
++        "A paragraph with no citation.",
++        "This cites a record that does not exist [9].",
++        "This cites an excluded record that was not given to the model [1].",
++        "",
++    ],
++)
++def test_llm_writer_falls_back_to_rules_on_bad_output(reply: str) -> None:
++    result = build_report(investigation(), writer=LlmNarrativeWriter(lambda _: reply), generated_at=GENERATED)
++
++    assert result["narrativeMode"].startswith("rules")
++    assert result["narrative"] == report()["narrative"]
++
++
++def test_llm_writer_falls_back_when_the_model_errors() -> None:
++    def broken(_: str) -> str:
++        raise TimeoutError("model unavailable")
++
++    result = build_report(investigation(), writer=LlmNarrativeWriter(broken), generated_at=GENERATED)
++
++    assert result["narrativeMode"].startswith("rules")
++
++
++def test_markdown_export_lists_outlook_scoring_and_every_record() -> None:
++    markdown = to_markdown(report())
++
++    assert markdown.startswith("# SignalMap outlook: Acme Motors")
++    assert "- **Estimated likelihood:** Moderate chance" in markdown
++    assert "- **Activity trend:** Rising." in markdown
++    assert "| How close together | 80/100 | 14 days apart |" in markdown
++    assert "| 1 | 2026-05-01 00:00 UTC | 2026-08-30 01:00 UTC | Label global_certificate_transparency | A routine certificate renewal | Excluded as routine |" in markdown
++    assert "4. <https://example.gov/e3>" in markdown
++    assert markdown.count(DISCLAIMER) == 2
++
++
++def test_html_export_escapes_text_and_links_citations() -> None:
++    html = to_html(report())
++
++    assert "&lt;grant&gt;" in html and "<grant>" not in html
++    assert '<a href="#source-2">[2]</a>' in html
++    assert '<tr id="source-4">' in html
++    assert 'href="https://example.gov/e3"' in html
++    assert "All evidence (4 records)" in html
++    assert html.count("not financial, legal or investment advice") == 2
++
++
++def test_snapshot_investigation_produces_a_report() -> None:
++    from packages.collectors.signalmap_collectors.automotive_demo import (
++        build_demo_investigation,
++    )
++
++    result = build_report(build_demo_investigation(), generated_at=GENERATED)
++
++    assert result["profileId"] == "general-motors"
++    assert len(result["evidence"]) == 3
++    assert all(item["sourceUrl"].startswith("https://") for item in result["evidence"])
++    assert result["outlook"]["stage"]["summary"].startswith("Early stage")
++    assert "General Motors" in result["narrative"]

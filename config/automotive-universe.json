@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "registrySource": "https://vpic.nhtsa.dot.gov/api/vehicles/GetAllMakes?format=json",
+  "companies": [
+    {"id":"general-motors","canonicalName":"General Motors","legalNames":["General Motors","General Motors Research Corporation","General Motors LLC","GM"],"brands":["Chevrolet","Cadillac","Buick","GMC","OnStar"],"domains":["gm.com","generalmotors.com","onstar.com","chevrolet.com","cadillac.com","buick.com","gmc.com"],"nhtsaMakes":["CHEVROLET","CADILLAC","BUICK","GMC"]},
+    {"id":"ford","canonicalName":"Ford Motor Company","legalNames":["Ford Motor Company","Ford Motor Co"],"brands":["Ford","Lincoln"],"domains":["ford.com","lincoln.com"],"nhtsaMakes":["FORD","LINCOLN"]},
+    {"id":"toyota","canonicalName":"Toyota Motor Corporation","legalNames":["Toyota Motor Corporation","Toyota Motor North America"],"brands":["Toyota","Lexus"],"domains":["toyota.com","lexus.com"],"nhtsaMakes":["TOYOTA","LEXUS"]},
+    {"id":"volkswagen","canonicalName":"Volkswagen Group","legalNames":["Volkswagen AG","Volkswagen Group of America"],"brands":["Volkswagen","Audi","Porsche"],"domains":["volkswagen.com","audi.com","porsche.com"],"nhtsaMakes":["VOLKSWAGEN","AUDI","PORSCHE"]},
+    {"id":"stellantis","canonicalName":"Stellantis N.V.","legalNames":["Stellantis N.V.","FCA US LLC","Chrysler Group LLC"],"brands":["Jeep","Dodge","RAM","Chrysler","Fiat","Peugeot"],"domains":["stellantis.com","jeep.com","dodge.com","ramtrucks.com","chrysler.com"],"nhtsaMakes":["JEEP","DODGE","RAM","CHRYSLER","FIAT"]},
+    {"id":"tesla","canonicalName":"Tesla, Inc.","legalNames":["Tesla, Inc.","Tesla Motors"],"brands":["Tesla"],"domains":["tesla.com"],"nhtsaMakes":["TESLA"]},
+    {"id":"bmw","canonicalName":"BMW Group","legalNames":["Bayerische Motoren Werke AG","BMW of North America"],"brands":["BMW","MINI","Rolls-Royce"],"domains":["bmw.com","mini.com"],"nhtsaMakes":["BMW","MINI"]},
+    {"id":"mercedes-benz","canonicalName":"Mercedes-Benz Group AG","legalNames":["Mercedes-Benz AG","Daimler AG"],"brands":["Mercedes-Benz","Smart"],"domains":["mercedes-benz.com","mbusa.com"],"nhtsaMakes":["MERCEDES-BENZ","SMART"]},
+    {"id":"hyundai","canonicalName":"Hyundai Motor Company","legalNames":["Hyundai Motor Company"],"brands":["Hyundai","Genesis"],"domains":["hyundai.com","genesis.com"],"nhtsaMakes":["HYUNDAI","GENESIS"]},
+    {"id":"kia","canonicalName":"Kia Corporation","legalNames":["Kia Corporation","Kia America"],"brands":["Kia"],"domains":["kia.com"],"nhtsaMakes":["KIA"]},
+    {"id":"honda","canonicalName":"Honda Motor Co.","legalNames":["Honda Motor Co., Ltd.","American Honda Motor Co."],"brands":["Honda","Acura"],"domains":["honda.com","acura.com"],"nhtsaMakes":["HONDA","ACURA"]},
+    {"id":"nissan","canonicalName":"Nissan Motor Co.","legalNames":["Nissan Motor Co., Ltd.","Nissan North America"],"brands":["Nissan","Infiniti"],"domains":["nissan-global.com","nissanusa.com","infinitiusa.com"],"nhtsaMakes":["NISSAN","INFINITI"]},
+    {"id":"byd","canonicalName":"BYD Company Limited","legalNames":["BYD Company Limited","BYD Auto"],"brands":["BYD"],"domains":["byd.com"],"nhtsaMakes":["BYD"]},
+    {"id":"rivian","canonicalName":"Rivian Automotive","legalNames":["Rivian Automotive, Inc."],"brands":["Rivian"],"domains":["rivian.com"],"nhtsaMakes":["RIVIAN"]},
+    {"id":"lucid","canonicalName":"Lucid Group","legalNames":["Lucid Group, Inc."],"brands":["Lucid"],"domains":["lucidmotors.com"],"nhtsaMakes":["LUCID"]},
+    {"id":"volvo","canonicalName":"Volvo Cars","legalNames":["Volvo Car Corporation"],"brands":["Volvo","Polestar"],"domains":["volvocars.com","polestar.com"],"nhtsaMakes":["VOLVO","POLESTAR"]},
+    {"id":"subaru","canonicalName":"Subaru Corporation","legalNames":["Subaru Corporation","Subaru of America"],"brands":["Subaru"],"domains":["subaru.com"],"nhtsaMakes":["SUBARU"]},
+    {"id":"mazda","canonicalName":"Mazda Motor Corporation","legalNames":["Mazda Motor Corporation","Mazda North American Operations"],"brands":["Mazda"],"domains":["mazda.com"],"nhtsaMakes":["MAZDA"]},
+    {"id":"tata","canonicalName":"Tata Motors","legalNames":["Tata Motors Limited"],"brands":["Jaguar","Land Rover"],"domains":["tatamotors.com","jaguar.com","landrover.com"],"nhtsaMakes":["JAGUAR","LAND ROVER"]},
+    {"id":"saic","canonicalName":"SAIC Motor Corporation","legalNames":["SAIC Motor Corporation Limited"],"brands":["MG"],"domains":["saicmotor.com","mgmotor.com"],"nhtsaMakes":["MG"]},
+    {"id":"microsoft","canonicalName":"Microsoft Corporation","industry":"Technology","legalNames":["Microsoft Corporation","Microsoft Corp"],"brands":["Microsoft","Azure","Xbox"],"domains":["microsoft.com","azure.com","xbox.com"],"nhtsaMakes":[]},
+    {"id":"nvidia","canonicalName":"NVIDIA Corporation","industry":"Semiconductors","legalNames":["NVIDIA Corporation","NVIDIA Corp"],"brands":["NVIDIA"],"domains":["nvidia.com"],"nhtsaMakes":[]},
+    {"id":"amazon","canonicalName":"Amazon.com, Inc.","industry":"Commerce and cloud computing","legalNames":["Amazon.com, Inc.","Amazon Web Services, Inc."],"brands":["Amazon","Amazon Web Services","AWS"],"domains":["amazon.com","aws.amazon.com"],"nhtsaMakes":[]},
+    {"id":"pfizer","canonicalName":"Pfizer Inc.","industry":"Pharmaceuticals","legalNames":["Pfizer Inc.","Pfizer"],"brands":["Pfizer"],"domains":["pfizer.com"],"nhtsaMakes":[]},
+    {"id":"bhp","canonicalName":"BHP Group Limited","industry":"Mining and resources","legalNames":["BHP Group Limited","BHP Group Ltd"],"brands":["BHP"],"domains":["bhp.com"],"nhtsaMakes":[]},
+    {"id":"nextera-energy","canonicalName":"NextEra Energy, Inc.","industry":"Energy","legalNames":["NextEra Energy, Inc.","NextEra Energy"],"brands":["NextEra Energy"],"domains":["nexteraenergy.com"],"nhtsaMakes":[]}
+  ]
+}

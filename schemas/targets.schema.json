@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "SignalMap monitored companies",
+  "type": "object",
+  "required": ["version", "companies"],
+  "properties": {
+    "version": {"const": 1},
+    "companies": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["profileId", "legalName", "entityRef", "aliases", "domains", "githubOrgs", "careers", "rdapDomains"],
+        "properties": {
+          "profileId": {"type": "string", "minLength": 1},
+          "legalName": {"type": "string", "minLength": 2},
+          "entityRef": {"type": "string", "minLength": 3},
+          "aliases": {"type": "array", "items": {"type": "string"}},
+          "domains": {"type": "array", "items": {"type": "string"}},
+          "githubOrgs": {"type": "array", "items": {"type": "string"}},
+          "careers": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["provider", "site"],
+              "properties": {"provider": {"enum": ["greenhouse", "lever"]}, "site": {"type": "string"}},
+              "additionalProperties": false
+            }
+          },
+          "rdapDomains": {"type": "array", "items": {"type": "string"}},
+          "companiesHouseName": {"type": ["string", "null"]},
+          "secCik": {"type": ["string", "null"]}
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": false
+}

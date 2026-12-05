@@ -1,0 +1,14 @@
+[
+  {
+    "source_record_id": "ACQ-2026-18",
+    "acquirer_name": "Example Systems Pty Ltd",
+    "acquirer_id": "au-acn:123456789",
+    "target_name": "Cooling Research Pty Ltd",
+    "target_id": "au-acn:987654321",
+    "published_at": "2026-08-12T00:00:00Z",
+    "decision_due_at": "2026-09-15T00:00:00Z",
+    "status": "under review",
+    "topics": ["cooling", "data centre"],
+    "url": "https://www.accc.gov.au/public-registers/acquisitions-register/ACQ-2026-18"
+  }
+]

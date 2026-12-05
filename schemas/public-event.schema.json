@@ -1,0 +1,54 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://signalmap.local/schemas/public-event.schema.json",
+  "title": "SignalMap public event",
+  "type": "object",
+  "required": ["eventId", "sourceId", "sourceRecordId", "sourceRecordUrl", "sourceFirstSeenAt", "officialPublishedAt", "officialUpdatedAt", "plannedOrEffectiveAt", "eventType", "timeClass", "obligationClass", "entities", "subject", "evidence", "provenance"],
+  "properties": {
+    "eventId": {"type": "string", "pattern": "^event_[a-f0-9]{24}$"},
+    "sourceId": {"type": "string", "minLength": 3},
+    "sourceRecordId": {"type": "string", "minLength": 1},
+    "sourceRecordUrl": {"type": "string", "format": "uri", "pattern": "^https://"},
+    "sourceFirstSeenAt": {"type": "string", "format": "date-time"},
+    "officialPublishedAt": {"type": "string", "format": "date-time"},
+    "officialUpdatedAt": {"type": ["string", "null"], "format": "date-time"},
+    "plannedOrEffectiveAt": {"type": ["string", "null"], "format": "date-time"},
+    "eventType": {"type": "string", "minLength": 3},
+    "timeClass": {"enum": ["precondition", "advance_notice", "predecision", "preexecution", "simultaneous_or_unknown", "post_event", "confidential"]},
+    "obligationClass": {"enum": ["statutory_precondition", "statutory_advance_notice", "regulatory_predecision_publication", "contractual_precondition", "technical_precondition", "automatic_operational_trace", "voluntary_legal_protection", "voluntary_disclosure", "post_event_mandatory", "confidential_mandatory"]},
+    "entities": {
+      "type": "array", "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["observed_name", "role", "entity_ref", "match_method", "match_confidence", "stable_id", "evidence"],
+        "properties": {
+          "observed_name": {"type": "string"}, "role": {"type": "string"}, "entity_ref": {"type": "string"},
+          "match_method": {"type": "string"}, "match_confidence": {"type": "number", "minimum": 0, "maximum": 1},
+          "stable_id": {"type": ["string", "null"]}, "evidence": {"type": "array", "items": {"type": "string"}}
+        },
+        "additionalProperties": false
+      }
+    },
+    "subject": {
+      "type": "object", "required": ["title", "summary", "locations", "topics"],
+      "properties": {"title": {"type": "string"}, "summary": {"type": "string"}, "locations": {"type": "array", "items": {"type": "string"}}, "topics": {"type": "array", "items": {"type": "string"}}},
+      "additionalProperties": false
+    },
+    "evidence": {
+      "type": "object", "required": ["rawContentHash", "capturedFields", "observedClaims", "inferredClaims"],
+      "properties": {
+        "rawContentHash": {"type": "string", "pattern": "^sha256:[a-f0-9]{64}$"},
+        "capturedFields": {"type": "object"},
+        "observedClaims": {"type": "array", "minItems": 1, "items": {"type": "object", "required": ["text", "source_fields"], "properties": {"text": {"type": "string"}, "source_fields": {"type": "array", "items": {"type": "string"}}}, "additionalProperties": false}},
+        "inferredClaims": {"type": "array", "items": {"type": "object", "required": ["text", "reason", "uncertainty", "alternatives"], "properties": {"text": {"type": "string"}, "reason": {"type": "string"}, "uncertainty": {"type": "string"}, "alternatives": {"type": "array", "items": {"type": "string"}}}, "additionalProperties": false}}
+      },
+      "additionalProperties": false
+    },
+    "provenance": {
+      "type": "object", "required": ["fetchedAt", "parserVersion", "sourceTermsVersion", "independenceGroup"],
+      "properties": {"fetchedAt": {"type": "string", "format": "date-time"}, "parserVersion": {"type": "string"}, "sourceTermsVersion": {"type": ["string", "null"]}, "independenceGroup": {"type": "string"}},
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false
+}

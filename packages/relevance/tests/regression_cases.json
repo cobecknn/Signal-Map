@@ -1,0 +1,54 @@
+{
+  "version": "0.1.0",
+  "description": "Regression suite for the relevance scorer (§9.7): (signal, topic, expected band) cases. Add a case whenever a real record is scored surprisingly. Cases start unenforced while the scorer is a stub; flip 'enforced' to true as the real rules land, then any rule/prompt change is measurable instead of a guess.",
+  "cases": [
+    {
+      "id": "ct-payments-subdomain",
+      "topic": "payments",
+      "signal": { "obsId": "reg-001", "source": "ct", "payload": { "hostname": "payments-api.staging.acme.com" } },
+      "expected_band": [0.6, 1.0],
+      "enforced": false,
+      "note": "New payments-named staging host is a strong topic match"
+    },
+    {
+      "id": "ct-plain-renewal",
+      "topic": "payments",
+      "signal": { "obsId": "reg-002", "source": "ct", "payload": { "hostname": "www.acme.com" } },
+      "expected_band": [0.0, 0.3],
+      "enforced": false,
+      "note": "Routine cert on the main site says nothing about payments"
+    },
+    {
+      "id": "github-checkout-sdk",
+      "topic": "payments",
+      "signal": { "obsId": "reg-003", "source": "github", "payload": { "repo": "acme/checkout-sdk", "event": "created" } },
+      "expected_band": [0.5, 1.0],
+      "enforced": false,
+      "note": "New checkout SDK repo relates to payments"
+    },
+    {
+      "id": "jobs-payments-engineer",
+      "topic": "payments",
+      "signal": { "obsId": "reg-004", "source": "jobs", "payload": { "title": "Senior Payments Engineer", "count": 4 } },
+      "expected_band": [0.6, 1.0],
+      "enforced": false,
+      "note": "Hiring burst in the topic specialty"
+    },
+    {
+      "id": "ct-marketing-host",
+      "topic": "payments",
+      "signal": { "obsId": "reg-005", "source": "ct", "payload": { "hostname": "marketing.acme.com" } },
+      "expected_band": [0.0, 0.4],
+      "enforced": false,
+      "note": "Marketing infra is classic CT noise for any topic"
+    },
+    {
+      "id": "rdap-topical-domain",
+      "topic": "payments",
+      "signal": { "obsId": "reg-006", "source": "rdap", "payload": { "domain": "acmepay.com", "event": "registered" } },
+      "expected_band": [0.5, 1.0],
+      "enforced": false,
+      "note": "Newly registered topical domain"
+    }
+  ]
+}

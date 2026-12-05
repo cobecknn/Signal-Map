@@ -1,0 +1,94 @@
+{
+  "datasetVersion": "gm-public-snapshot-2026-08-26",
+  "collectedAt": "2026-08-26T05:30:00Z",
+  "company": {
+    "id": "general-motors",
+    "profileId": "us-manufacturer:general-motors",
+    "entityRef": "us-manufacturer:general-motors",
+    "name": "General Motors",
+    "industry": "Automotive",
+    "monitoredPeriod": "December 2025–August 2026",
+    "aliases": ["General Motors Research Corporation", "CHEVROLET"],
+    "domains": ["onstar.com", "gm.com"]
+  },
+  "history": [
+    {"period": "Dec", "count": 1},
+    {"period": "Jan", "count": 1},
+    {"period": "Feb", "count": 0},
+    {"period": "Mar", "count": 0},
+    {"period": "Apr", "count": 1},
+    {"period": "May", "count": 1},
+    {"period": "Jun", "count": 0},
+    {"period": "30d", "count": 3, "current": true}
+  ],
+  "collection": {
+    "mode": "cached-public-snapshot",
+    "checked": 498,
+    "sources": [
+      {"sourceId": "us_fcc_experimental", "recordsChecked": 268, "collectedAt": "2026-08-26T05:30:00Z", "endpoint": "https://apps.fcc.gov/oetcf/els/rss/NewGrants.cfm"},
+      {"sourceId": "us_nhtsa_vpic", "recordsChecked": 30, "collectedAt": "2026-08-26T05:30:00Z", "endpoint": "https://vpic.nhtsa.dot.gov/api/vehicles/GetModelsForMakeYear/make/chevrolet/modelyear/2027?format=json"},
+      {"sourceId": "global_certificate_transparency", "recordsChecked": 200, "collectedAt": "2026-08-26T05:30:00Z", "endpoint": "https://api.certspotter.com/v1/issuances?domain=onstar.com&include_subdomains=true&expand=dns_names&expand=issuer&match_wildcards=true"}
+    ]
+  },
+  "noiseBuckets": [
+    {"reason": "FCC grants that did not name the monitored company", "count": 267},
+    {"reason": "Known, repeated or out-of-scope NHTSA model rows", "count": 29},
+    {"reason": "Routine, repeated or broad certificate issuances", "count": 199}
+  ],
+  "events": [
+    {
+      "sourceId": "us_fcc_experimental",
+      "sourceRecordId": "0547-EX-CN-2026",
+      "sourceRecordUrl": "https://apps.fcc.gov/oetcf/els/reports/GetApplicationInfo.cfm?id_file_num=0547-EX-CN-2026",
+      "officialPublishedAt": "2026-07-27T12:37:00Z",
+      "sourceFirstSeenAt": "2026-08-26T05:30:00Z",
+      "eventType": "experimental_wireless_grant_issued",
+      "title": "Experimental wireless grant: GPS Reradiator",
+      "summary": "The FCC new-grants feed lists an experimental grant to General Motors Research Corporation for a GPS reradiator.",
+      "topics": ["wireless testing", "gps reradiator", "vehicle technology"],
+      "locations": [],
+      "observedClaim": "The FCC lists experimental grant 0547-EX-CN-2026 to General Motors Research Corporation for a GPS reradiator.",
+      "sourceFields": ["file_number", "callsign", "applicant", "experiment_type", "grant_date"],
+      "capturedFields": {"file number": "0547-EX-CN-2026", "callsign": "WQ2XPU", "applicant": "General Motors Research Corporation", "experiment type": "GPS Reradiator", "grant date": "07/27/2026"},
+      "retentionReasons": ["Exact monitored-company alias", "Experimental rather than routine licence activity", "First time this FCC file number was seen"],
+      "sourceLabel": "Wireless regulatory record",
+      "technicalLabel": "FCC Experimental Licensing"
+    },
+    {
+      "sourceId": "global_certificate_transparency",
+      "sourceRecordId": "16184239414",
+      "sourceRecordUrl": "https://api.certspotter.com/v1/issuances?domain=onstar.com&include_subdomains=true&expand=dns_names&expand=issuer&match_wildcards=true&after=14976817823",
+      "officialPublishedAt": "2026-07-30T00:00:00Z",
+      "sourceFirstSeenAt": "2026-08-26T05:30:00Z",
+      "eventType": "certificate_issuance_observed",
+      "title": "Certificate contains vehicle-insights and developer hostnames",
+      "summary": "A public certificate issuance includes app.onstarvehicleinsights.com, developer.onstar.com and related GM hostnames.",
+      "topics": ["public web service", "vehicle insights", "developer service"],
+      "locations": [],
+      "observedClaim": "Public certificate issuance 16184239414 contains OnStar vehicle-insights and developer DNS names.",
+      "sourceFields": ["id", "dns_names", "not_before", "not_after", "issuer", "cert_sha256"],
+      "capturedFields": {"issuance ID": "16184239414", "DNS names": ["app.onstarvehicleinsights.com", "assets.onstarvehicleinsights.com", "developer.onstar.com", "www.onstarvehicleinsights.com"], "not before": "2026-07-30T00:00:00Z", "not after": "2027-02-13T23:59:59Z", "issuer": "DigiCert", "certificate SHA-256": "8e2edc98bea64c7343d61a2c8256ad132d879e4f4de4c5b27c92c76424d353ef"},
+      "retentionReasons": ["Company-linked domains", "Vehicle-insights and developer terminology", "Repeated sibling certificates collapsed into one observation"],
+      "sourceLabel": "Public web certificate record",
+      "technicalLabel": "Certificate Transparency via Cert Spotter"
+    },
+    {
+      "sourceId": "us_nhtsa_vpic",
+      "sourceRecordId": "2027:467:36838",
+      "sourceRecordUrl": "https://vpic.nhtsa.dot.gov/api/vehicles/GetModelsForMakeYear/make/chevrolet/modelyear/2027?format=json",
+      "officialPublishedAt": "2026-08-26T05:30:00Z",
+      "sourceFirstSeenAt": "2026-08-26T05:30:00Z",
+      "eventType": "vehicle_model_information_observed",
+      "title": "2027 Chevrolet Bolt appears in vehicle data",
+      "summary": "NHTSA vPIC lists the Chevrolet Bolt for model year 2027; the same model ID was absent from the fetched 2026 response.",
+      "topics": ["vehicle information", "bolt", "electric vehicle"],
+      "locations": ["United States"],
+      "observedClaim": "NHTSA vPIC returned model ID 36838, Chevrolet Bolt, for model year 2027.",
+      "sourceFields": ["Make_ID", "Make_Name", "Model_ID", "Model_Name", "Model_Year"],
+      "capturedFields": {"make ID": 467, "make": "CHEVROLET", "model ID": 36838, "model": "Bolt", "model year": 2027, "comparison": "Model ID absent from the fetched 2026 response"},
+      "retentionReasons": ["Stable model ID absent from the 2026 comparison snapshot", "Exact Chevrolet manufacturer match", "Duplicate model rows collapsed by stable ID"],
+      "sourceLabel": "Vehicle information record",
+      "technicalLabel": "NHTSA vPIC"
+    }
+  ]
+}

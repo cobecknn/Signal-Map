@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "allowPaidSources": false,
+  "cache": {
+    "maxRecordBytes": 5000000,
+    "maxTotalBytes": 1000000000,
+    "keepOldVersions": true,
+    "defaultRetentionDays": 365
+  },
+  "collection": {
+    "defaultBatchSize": 100,
+    "minimumSecondsBetweenRequests": 1,
+    "maximumRetries": 3,
+    "fullBulkFilesAllowedOnlyWhenReuseIsClear": true,
+    "htmlCollectionNeedsSourceApproval": true
+  },
+  "privacy": {
+    "blockedFields": [
+      "personal_email",
+      "personal_phone",
+      "residential_address",
+      "date_of_birth",
+      "payment_details"
+    ],
+    "companiesOnly": true
+  }
+}

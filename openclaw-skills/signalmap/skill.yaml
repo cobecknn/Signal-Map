@@ -1,0 +1,27 @@
+name: signalmap
+description: >-
+  SignalMap public-evidence research assistant. Reads company baselines,
+  observed records, deterministic correlations, and cautious interpretations.
+version: 1.0.0
+author: SignalMap
+
+heartbeat:
+  enabled: false
+
+entry_points:
+  query: sm_query.SignalMapClient
+
+requirements:
+  - httpx>=0.28.0
+
+capabilities:
+  - company_investigations
+  - public_evidence_drilldown
+  - historical_activity_comparison
+  - independent_source_correlation
+  - filtering_explanations
+  - evidence_cited_briefing
+
+config:
+  api_base: "http://127.0.0.1:8000"
+  access_mode: "read_only"
